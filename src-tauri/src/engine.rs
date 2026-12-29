@@ -6,13 +6,13 @@ use crate::looks::{colorref, Looks};
 use crate::{desktop, guard, keys, taskbar, win};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -157,8 +157,47 @@ fn mask_modifier() {
 
 fn post(msg: u32, w: usize, l: isize) {
     unsafe {
-        // the hook runs on the engine thread, so this queues to ourselves
-        let _ = PostThreadMessageW(GetCurrentThreadId(), msg, WPARAM(w), LPARAM(l));
+        let _ = PostThreadMessageW(ENGINE_THREAD.load(Ordering::Relaxed), msg, WPARAM(w), LPARAM(l));
+    }
+}
+
+static ENGINE_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// The mouse hook has a thread to itself: Windows holds every mouse event until
+/// the hook answers, so it must never wait behind styling or process scans.
+struct MouseHook {
+    thread: u32,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MouseHook {
+    fn start() -> Option<MouseHook> {
+        let (ready, installed) = channel();
+        let join = std::thread::spawn(move || unsafe {
+            let mut msg = MSG::default();
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE); // creates the queue
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            let hook = GetModuleHandleW(None)
+                .ok()
+                .and_then(|i| SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(i.into()), 0).ok());
+            let _ = ready.send(hook.is_some().then(|| GetCurrentThreadId()));
+            let Some(hook) = hook else { return };
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+            let _ = UnhookWindowsHookEx(hook);
+        });
+        let thread = installed.recv().ok().flatten()?;
+        Some(MouseHook { thread, join: Some(join) })
+    }
+}
+
+impl Drop for MouseHook {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
     }
 }
 
@@ -183,7 +222,7 @@ fn button_of(msg: u32, d: &MSLLHOOKSTRUCT) -> Option<u8> {
 }
 
 fn handle_mouse(msg: u32, d: &MSLLHOOKSTRUCT) -> bool {
-    let Ok(mut guard) = HOOK.try_lock() else { return false };
+    let Ok(mut guard) = HOOK.lock() else { return false };
     let Some(s) = guard.as_mut() else { return false };
     let (x, y) = (d.pt.x, d.pt.y);
 
@@ -310,7 +349,9 @@ struct State {
     looks: Looks,
     procs: HashMap<u32, String>,
     procs_at: Instant,
-    hook: Option<HHOOK>,
+    hook: Option<MouseHook>,
+    /// the held button's swipe already acted, so releasing it does nothing more
+    swiped: bool,
     hotkeys: Vec<String>,
     manual_pause: bool,
     game_pause: Option<String>,
@@ -396,6 +437,7 @@ impl State {
             procs: HashMap::new(),
             procs_at: now,
             hook: None,
+            swiped: false,
             hotkeys: vec![],
             manual_pause: false,
             game_pause: None,
@@ -425,6 +467,7 @@ impl State {
     }
 
     fn run(mut self) {
+        ENGINE_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
         Looks::recover();
         self.procs = win::processes();
         self.game_pause = self.pause_reason();
@@ -544,11 +587,8 @@ impl State {
 
     fn release_input(&mut self) {
         HOOK_ACTIVE.store(false, Ordering::Relaxed);
-        if let Some(h) = self.hook.take() {
-            unsafe {
-                let _ = UnhookWindowsHookEx(h);
-            }
-        }
+        self.hook = None;
+        self.swiped = false;
         for i in 0..self.hotkeys.len() {
             unsafe {
                 let _ = UnregisterHotKey(None, i as i32);
@@ -593,11 +633,7 @@ impl State {
                     ignored: self.ignored(),
                     ..Default::default()
                 });
-                self.hook = unsafe {
-                    GetModuleHandleW(None)
-                        .ok()
-                        .and_then(|i| SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(i.into()), 0).ok())
-                };
+                self.hook = MouseHook::start();
                 HOOK_ACTIVE.store(self.hook.is_some(), Ordering::Relaxed);
             }
         }
@@ -929,8 +965,8 @@ impl State {
             s.drag
         };
         let Some(mut d) = drag else { return };
-        if matches!(d.kind, Kind::Press { .. }) {
-            return;
+        if let Kind::Press { button } = d.kind {
+            return self.swipe(d.window, button, d.now.0 - d.start.0, d.now.1 - d.start.1);
         }
         let h = win::hwnd(d.window);
         self.anims.remove(&d.window);
@@ -984,7 +1020,7 @@ impl State {
         let (dx, dy) = (d.now.0 - d.start.0, d.now.1 - d.start.1);
         self.shake = (0, 0, VecDeque::new(), false);
         if let Kind::Press { button } = d.kind {
-            return self.press_end(d.window, button, dx, dy);
+            return self.press_end(d.window, button);
         }
         if d.kind == Kind::Move && self.cfg.tiling.auto && dx.abs() + dy.abs() >= 3 {
             return self.drop_tiled(d.window, d.now.0, d.now.1);
@@ -1075,21 +1111,32 @@ impl State {
         self.apply_looks();
     }
 
-    fn press_end(&mut self, id: isize, button: u8, dx: i32, dy: i32) {
+    /// Acts as soon as a held button has travelled far enough, without waiting
+    /// for the release.
+    fn swipe(&mut self, id: isize, button: u8, dx: i32, dy: i32) {
         let g = &self.cfg.gestures;
-        let swipes = ["middle", "side1", "side2"][button as usize - 3] == g.swipe_button;
         let far = dx.abs().max(dy.abs()) >= g.swipe_distance;
-        let action = if swipes && far {
-            match (dx.abs() > dy.abs(), dx > 0, dy > 0) {
-                (true, true, _) => &g.swipe_right,
-                (true, false, _) => &g.swipe_left,
-                (false, _, true) => &g.swipe_down,
-                _ => &g.swipe_up,
-            }
-        } else {
-            [&self.cfg.movement.middle_click, &g.side1, &g.side2][button as usize - 3]
+        if self.swiped || !far || ["middle", "side1", "side2"][button as usize - 3] != g.swipe_button {
+            return;
+        }
+        let action = match (dx.abs() > dy.abs(), dx > 0, dy > 0) {
+            (true, true, _) => &g.swipe_right,
+            (true, false, _) => &g.swipe_left,
+            (false, _, true) => &g.swipe_down,
+            _ => &g.swipe_up,
         }
         .clone();
+        self.swiped = true;
+        self.action_on(&action, id);
+    }
+
+    /// Released without having swiped: it was a click.
+    fn press_end(&mut self, id: isize, button: u8) {
+        if std::mem::take(&mut self.swiped) {
+            return;
+        }
+        let g = &self.cfg.gestures;
+        let action = [&self.cfg.movement.middle_click, &g.side1, &g.side2][button as usize - 3].clone();
         self.action_on(&action, id);
     }
 

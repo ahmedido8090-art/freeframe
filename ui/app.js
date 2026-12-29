@@ -434,7 +434,7 @@ const PAGES = {
           monitor: "Move to next monitor", focus: "Focus left / right" }, null, true)),
       show("Double click", actionName(g.double_click), demo("double", { key: k, action: g.double_click }), actionPicker(g, "double_click")),
       show("Shake", "Wiggle a window while moving it.", demo("shake", { key: k, action: g.shake }), actionPicker(g, "shake")),
-      header("Swipes", "Hold the key, press the swipe button, flick in a direction and let go."),
+      header("Swipes", "Hold the key, press the swipe button and flick in a direction. It acts as soon as you have moved far enough."),
       card("Swipe settings",
         select(g, "swipe_button", "Swipe button", { "": "Swipes off", middle: "Middle", side1: "Back side button", side2: "Forward side button" }, null, true),
         slider(g, "swipe_distance", "Distance needed", 20, 250, " px")),
