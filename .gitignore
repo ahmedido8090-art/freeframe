@@ -1,0 +1,4 @@
+src-tauri/target/
+src-tauri/gen/
+src-tauri/target2/
+src-tauri/target-test/

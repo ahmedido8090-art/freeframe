@@ -1,0 +1,28 @@
+* { margin: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; cursor: default; user-select: none; }
+#stage, #stage > *, #dim, #widgets { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+#stage > * { object-fit: cover; animation: fade .8s ease-out; }
+@keyframes fade { from { opacity: 0; } }
+#dim { background: #000; opacity: 0; }
+#widgets { display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); padding: 3vh 3vw 8vh; gap: 2vh;
+  color: #fff; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; text-shadow: 0 2px 18px rgba(0,0,0,.55); }
+.spot { display: flex; flex-direction: column; gap: 1.2vh; }
+.spot.c0 { align-items: flex-start; } .spot.c1 { align-items: center; text-align: center; } .spot.c2 { align-items: flex-end; text-align: right; }
+.spot.r0 { justify-content: flex-start; } .spot.r1 { justify-content: center; } .spot.r2 { justify-content: flex-end; }
+.w { line-height: 1.15; white-space: pre-line; }
+.clock { font-weight: 200; font-variant-numeric: tabular-nums; font-size: 3.2em; }
+.stats { font-variant-numeric: tabular-nums; }
+.stats i { display: inline-block; width: 8em; height: .35em; margin-left: .6em; border-radius: 1em; background: #ffffff30; vertical-align: middle; overflow: hidden; }
+.stats i b { display: block; height: 100%; background: var(--a); }
+.media small { display: block; opacity: .7; }
+canvas.visualizer { width: 16em; height: 4em; }
+
+.vclock { display: flex; flex-direction: column; font-size: 3em; line-height: .95; font-variant-numeric: tabular-nums; text-align: center; }
+.vclock strong { font-weight: 250; } .vclock strong + strong { color: var(--a); }
+.vclock small, .todo small { font-size: .28em; letter-spacing: .14em; text-transform: uppercase; opacity: .7; margin-top: .6em; }
+.todo small { font-size: .7em; margin: 0 0 .4em; display: block; }
+.todo { text-align: left; }
+.quote { max-width: 18em; font-style: italic; }
+#widgets.panels .w { padding: .55em .8em; border-radius: .7em; background: rgba(12,14,26,.45); border: 1px solid #ffffff1f;
+  border-top: 2px solid var(--a); backdrop-filter: blur(14px); }
+#widgets.panels .clock, #widgets.panels .vclock { padding: .1em .3em; }

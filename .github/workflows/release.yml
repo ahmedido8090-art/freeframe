@@ -1,0 +1,22 @@
+# Push a tag such as v0.3.0 to build the installer and publish it as a release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo test --release --lib
+        working-directory: src-tauri
+      - run: npx --yes @tauri-apps/cli@2.13.1 build
+      - run: gh release create $env:GITHUB_REF_NAME (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) --title "Freeframe $env:GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

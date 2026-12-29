@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Freeframe</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="switcher.css">
+</head>
+<body>
+  <aside>
+    <div class="brand">Freeframe</div>
+    <nav id="nav"></nav>
+    <div class="status">
+      <div id="statusText">Starting</div>
+      <button id="pause">Pause</button>
+    </div>
+  </aside>
+  <main id="page"></main>
+  <div id="palette" hidden>
+    <div class="box">
+      <input id="search" placeholder="Type an action" autocomplete="off">
+      <ul id="results"></ul>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <script src="shaders.js"></script>
+  <script src="demos.js"></script>
+  <script src="switcher.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "identifier": "default",
+  "windows": ["main", "wall-*", "picker", "card-*"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

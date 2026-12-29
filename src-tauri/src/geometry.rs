@@ -1,0 +1,197 @@
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Rect { x, y, w, h }
+    }
+    pub fn right(&self) -> i32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h
+    }
+    fn shrink(&self, g: i32) -> Rect {
+        Rect::new(self.x + g, self.y + g, (self.w - 2 * g).max(1), (self.h - 2 * g).max(1))
+    }
+}
+
+/// Splits `len` into `n` pieces separated by `gap`, returning (offset, size).
+fn split(len: i32, n: i32, gap: i32) -> Vec<(i32, i32)> {
+    let usable = len - gap * (n - 1);
+    (0..n)
+        .map(|i| {
+            let start = usable * i / n;
+            let end = usable * (i + 1) / n;
+            (start + gap * i, end - start)
+        })
+        .collect()
+}
+
+pub fn tile(kind: &str, n: usize, area: Rect, gap: i32) -> Vec<Rect> {
+    if n == 0 {
+        return vec![];
+    }
+    let a = area.shrink(gap);
+    let n = n as i32;
+    let columns = |a: Rect, n| split(a.w, n, gap).into_iter().map(|(o, s)| Rect::new(a.x + o, a.y, s, a.h)).collect::<Vec<_>>();
+    let rows = |a: Rect, n| split(a.h, n, gap).into_iter().map(|(o, s)| Rect::new(a.x, a.y + o, a.w, s)).collect::<Vec<_>>();
+    match kind {
+        "columns" => columns(a, n),
+        "rows" => rows(a, n),
+        // each new window takes half of what is left, turning every time
+        "dwindle" => {
+            let mut rest = a;
+            let mut out = vec![];
+            for _ in 1..n {
+                let halves = if rest.w >= rest.h { columns(rest, 2) } else { rows(rest, 2) };
+                out.push(halves[0]);
+                rest = halves[1];
+            }
+            out.push(rest);
+            out
+        }
+        "main" if n > 1 => {
+            let main_w = (a.w - gap) * 6 / 10;
+            let mut out = vec![Rect::new(a.x, a.y, main_w, a.h)];
+            out.extend(rows(Rect::new(a.x + main_w + gap, a.y, a.w - main_w - gap, a.h), n - 1));
+            out
+        }
+        _ => {
+            let cols = (n as f64).sqrt().ceil() as i32;
+            let lines = (n + cols - 1) / cols;
+            let mut out = vec![];
+            for (row, r) in rows(a, lines).into_iter().enumerate() {
+                let in_row = (n - row as i32 * cols).min(cols);
+                out.extend(columns(r, in_row));
+            }
+            out
+        }
+    }
+}
+
+/// Index of the closest rectangle lying in a direction ("left", "right", "up", "down").
+pub fn neighbor(from: Rect, others: &[Rect], dir: &str) -> Option<usize> {
+    let center = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
+    let (fx, fy) = center(&from);
+    others
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let (x, y) = center(r);
+            let (dx, dy) = (x - fx, y - fy);
+            let (ahead, side) = match dir {
+                "left" => (-dx, dy),
+                "right" => (dx, dy),
+                "up" => (-dy, dx),
+                _ => (dy, dx),
+            };
+            (ahead > 0 && ahead * 2 >= side.abs()).then(|| (i, ahead + side.abs() * 2))
+        })
+        .min_by_key(|&(_, score)| score)
+        .map(|(i, _)| i)
+}
+
+/// Sticks the edges of a moved window to screen edges and other windows.
+pub fn magnet(r: Rect, area: Rect, others: &[Rect], dist: i32, gap: i32) -> Rect {
+    let mut xs = vec![area.x + gap, area.right() - r.w - gap];
+    let mut ys = vec![area.y + gap, area.bottom() - r.h - gap];
+    for o in others {
+        // only windows that are beside each other on the other axis attract
+        if r.y < o.bottom() + dist && o.y < r.bottom() + dist {
+            xs.extend([o.right() + gap, o.x - r.w - gap, o.x, o.right() - r.w]);
+        }
+        if r.x < o.right() + dist && o.x < r.right() + dist {
+            ys.extend([o.bottom() + gap, o.y - r.h - gap, o.y, o.bottom() - r.h]);
+        }
+    }
+    let nearest = |v: i32, c: &[i32]| {
+        c.iter().copied().min_by_key(|t| (t - v).abs()).filter(|t| (t - v).abs() <= dist).unwrap_or(v)
+    };
+    Rect::new(nearest(r.x, &xs), nearest(r.y, &ys), r.w, r.h)
+}
+
+/// Target rectangle when a dragged window is released at a screen edge.
+pub fn edge_zone(cx: i32, cy: i32, area: Rect, gap: i32) -> Option<Rect> {
+    const M: i32 = 6;
+    const CORNER: i32 = 120;
+    let left = cx <= area.x + M;
+    let right = cx >= area.right() - 1 - M;
+    let top = cy <= area.y + M;
+    let near_top = cy <= area.y + CORNER;
+    let near_bottom = cy >= area.bottom() - CORNER;
+    let cols = tile("columns", 2, area, gap);
+    let side = |c: Rect| {
+        let q = tile("rows", 2, Rect::new(c.x, area.y + gap, c.w, area.h - 2 * gap), 0);
+        let half = (c.h - gap) / 2;
+        if near_top {
+            Rect::new(c.x, c.y, c.w, half)
+        } else if near_bottom {
+            Rect::new(c.x, q[1].y + gap / 2, c.w, c.bottom() - q[1].y - gap / 2)
+        } else {
+            c
+        }
+    };
+    if left {
+        Some(side(cols[0]))
+    } else if right {
+        Some(side(cols[1]))
+    } else if top {
+        Some(area.shrink(gap))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const A: Rect = Rect { x: 0, y: 0, w: 1920, h: 1040 };
+
+    #[test]
+    fn tiles_stay_inside_and_never_overlap() {
+        for kind in ["columns", "rows", "grid", "main", "dwindle"] {
+            for n in 1..=9 {
+                let t = tile(kind, n, A, 8);
+                assert_eq!(t.len(), n, "{kind} {n}");
+                for (i, a) in t.iter().enumerate() {
+                    assert!(a.x >= 0 && a.y >= 0 && a.right() <= A.w && a.bottom() <= A.h, "{kind} {n} {a:?}");
+                    for b in &t[i + 1..] {
+                        assert!(a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y, "{kind} {n}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn magnet_snaps_near_edges_only() {
+        assert_eq!(magnet(Rect::new(9, 300, 400, 300), A, &[], 14, 0).x, 0);
+        assert_eq!(magnet(Rect::new(90, 300, 400, 300), A, &[], 14, 0).x, 90);
+        let other = Rect::new(500, 300, 400, 300);
+        assert_eq!(magnet(Rect::new(905, 320, 400, 300), A, &[other], 14, 8).x, 908);
+    }
+
+    #[test]
+    fn neighbor_picks_by_direction() {
+        let from = Rect::new(500, 500, 100, 100);
+        let others = [Rect::new(100, 500, 100, 100), Rect::new(900, 520, 100, 100), Rect::new(500, 100, 100, 100)];
+        assert_eq!(neighbor(from, &others, "left"), Some(0));
+        assert_eq!(neighbor(from, &others, "right"), Some(1));
+        assert_eq!(neighbor(from, &others, "up"), Some(2));
+        assert_eq!(neighbor(from, &others, "down"), None);
+    }
+
+    #[test]
+    fn edge_zones() {
+        assert_eq!(edge_zone(900, 500, A, 0), None);
+        assert_eq!(edge_zone(0, 500, A, 0), Some(Rect::new(0, 0, 960, 1040)));
+        assert_eq!(edge_zone(1919, 10, A, 0), Some(Rect::new(960, 0, 960, 520)));
+        assert_eq!(edge_zone(900, 0, A, 0), Some(A));
+    }
+}
