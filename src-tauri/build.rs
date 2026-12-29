@@ -13,7 +13,7 @@ fn glass_module() {
     let compiler = cc::Build::new().cpp(true).get_compiler();
     let status = compiler
         .to_command()
-        .args(["/nologo", "/LD", "/EHsc", "/std:c++17", "/O2", "/MT", "/DUNICODE", "/D_UNICODE"])
+        .args(["/nologo", "/LD", "/EHsc", "/std:c++20", "/O2", "/MT", "/DUNICODE", "/D_UNICODE"])
         .arg(root.join("payload/glass.cpp"))
         .arg(format!("/Fo{}", out.join("glass.obj").display()))
         .arg(format!("/Fe{}", out.join("glass.dll").display()))
