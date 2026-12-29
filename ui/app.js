@@ -4,13 +4,13 @@ const { listen } = window.__TAURI__.event;
 
 let cfg, apps = [], autostart = false, status = { paused: false, reason: "", hotkey_errors: [] };
 let current = "Wallpaper", ruleExe = "", switcher;
-let screenList = [], switches = {}, windhawk = false, info = ["", ""];
+let deepProblem = "", screenList = [], switches = {}, info = ["", ""];
 
 // ---------- actions, grouped for the pickers
 const GROUPS = {
   "This window": { snap_left: "Snap to left half", snap_right: "Snap to right half", quarter_tl: "Top left quarter", quarter_tr: "Top right quarter",
     quarter_bl: "Bottom left quarter", quarter_br: "Bottom right quarter", maximize: "Maximize / restore", center: "Center", minimize: "Minimize",
-    close: "Close", topmost: "Always on top", pip: "Picture in picture", next_monitor: "Send to next monitor",
+    close: "Close", topmost: "Always on top", pip: "Picture in picture", video_pip: "Video pop-out (browser)", next_monitor: "Send to next monitor",
     opacity_up: "More solid", opacity_down: "More see-through" },
   "Focus and swap": { focus_left: "Focus left", focus_right: "Focus right", focus_up: "Focus up", focus_down: "Focus down",
     swap_left: "Swap left", swap_right: "Swap right", swap_up: "Swap up", swap_down: "Swap down" },
@@ -20,7 +20,7 @@ const GROUPS = {
   "Windows and media": { show_desktop: "Show desktop", task_view: "Task view", desktop_prev: "Previous virtual desktop",
     desktop_next: "Next virtual desktop", screenshot: "Screenshot", lock: "Lock PC", volume_up: "Volume up", volume_down: "Volume down",
     mute: "Mute", media_play: "Play / pause", media_next: "Next track", media_prev: "Previous track" },
-  "Freeframe": { palette: "Command palette", wallpaper_picker: "Wallpaper switcher", wallpaper_toggle: "Wallpaper on / off", wallpaper_next: "Next wallpaper" },
+  "Freeframe": { switcher: "Window switcher", palette: "Command palette", wallpaper_picker: "Wallpaper switcher", wallpaper_toggle: "Wallpaper on / off", wallpaper_next: "Next wallpaper" },
 };
 const ACTIONS = Object.assign({}, ...Object.values(GROUPS));
 const layoutActions = () => Object.fromEntries(cfg.layouts.map(l => ["layout:" + l.name, "Layout: " + l.name]));
@@ -311,7 +311,7 @@ const PAGES = {
     header("Looks", "Applied to every app window. Use App rules to treat one app differently."),
     card("Master switch",
       toggle(cfg, "looks_enabled", "Style my windows", "Turning this off puts every window back"),
-      toggle(cfg, "match_wallpaper", "Border colors follow the wallpaper"),
+      toggle(cfg, "match_wallpaper", "Colors follow the wallpaper"),
       toggle(cfg, "rainbow", "Rainbow border on the focused window", "Does not animate in Eco mode"),
       toggle(cfg, "breathe", "Breathing border on the focused window"),
       slider(cfg, "rainbow_speed", "Animation speed", 1, 10, ""),
@@ -350,12 +350,23 @@ const PAGES = {
         winSwitch("start_layout", "Start menu layout", { 0: "Balanced", 1: "More pins", 2: "More recommendations" }, "Newer Windows builds may ignore this"),
         winSwitch("start_tips", "Tips and app suggestions in Start", { 1: "Shown", 0: "Off" }),
         winSwitch("start_recent", "Recently opened files", { 1: "Shown", 0: "Off" })),
-      card("Deeper styling with Windhawk",
-        row(windhawk ? "Windhawk is installed" : "Windhawk is not installed",
-          "Blur, rounded floating taskbars and a restyled Start menu need code inside Explorer. Windhawk is a free, open-source tool that does this; you install it and its mods yourself.",
-          windhawk ? null : site("windhawk", "Get Windhawk")),
-        row("Mods to look at", null, site("taskbar_styler", "Taskbar Styler"), site("start_styler", "Start Menu Styler")),
-        el("div", { className: "row warn", textContent: "These mods inject code. Close Windhawk before playing games with anti-cheat such as Vanguard or Easy Anti-Cheat." })),
+    ];
+  },
+
+  "Top bar": () => {
+    const b = cfg.top_bar;
+    const where = { get mode() { return b.always ? "always" : "desktop"; }, set mode(v) { b.always = v === "always"; } };
+    return [
+      header("Top bar", "The pill in the middle of the top edge of your main screen, and status on the right."),
+      card("Bar",
+        toggle(b, "on", "Show the top bar", "It steps aside for fullscreen apps and games"),
+        select(where, "mode", "Where it shows", { desktop: "Desktop only, windows cover it", always: "Always, above windows" }, "When always on, maximized windows stop below it"),
+        slider(b, "height", "Height", 28, 52, " px"),
+        slider(b, "opacity", "Solidness", 30, 100, "%"),
+        toggle(b, "stats", "Processor and memory use")),
+      card("Using it",
+        row("The pill", "Hover for music controls and a timer. It also shows the volume when it changes"),
+        row("Status", "Click the time for this month. Scroll to change the volume, click it to mute")),
     ];
   },
 
@@ -486,6 +497,48 @@ const PAGES = {
     ];
   },
 
+  "Pop-out and sound": () => {
+    const s = cfg.sounds;
+    const tried = kind => button("Try", () => invoke("try_sound", { sounds: s, kind }));
+    const one = (kind, label) => {
+      const own = s.files[kind];
+      const box = el("input", { type: "checkbox", checked: s[kind] });
+      box.onchange = () => { s[kind] = box.checked; save(); };
+      return row(label, own ? "Your file: " + own.split("\\").pop() : null,
+        tried(kind),
+        button(own ? "Use the pack's" : "Own file", async () => {
+          if (own) delete s.files[kind];
+          else {
+            const path = await invoke("pick_file", { kind: "sound" });
+            if (!path) return;
+            s.files[kind] = path;
+          }
+          save(); render();
+        }), box);
+    };
+    const key = cfg.hotkeys.find(h => h.action === "pip")?.keys;
+    return [
+      header("Pop-out and sound", "Keep any window in view while you work, and hear what you do."),
+      card("Picture in picture",
+        el("div", { className: "row" }, el("div", { className: "label" }, "Start it",
+          el("small", { textContent: (key ? "Press " + key + " in a window" : "Set a key on the Hotkeys page") + ", or give it to a swipe or side button on the Gestures page. Do it again to close." }))),
+        el("div", { className: "row" }, el("div", { className: "label" }, "In the small window",
+          el("small", { textContent: "Drag to move. Wheel to resize. Ctrl+wheel to fade. Shift+drag to keep only part of it, double-click to undo. Click to go to the window, right-click to close." }))),
+        el("div", { className: "row" }, el("div", { className: "label" }, "Protected video (Netflix and similar)",
+          el("small", { textContent: "A live copy shows it black. Use the browser's own pop-out: in Chrome or Edge, right-click the video twice and pick Picture in picture. In Firefox, the Video pop-out action does it for you." }))),
+        el("div", { className: "row" }, el("div", { className: "label" }, "Minimized windows",
+          el("small", { textContent: "Windows stops drawing them, so the copy freezes until the window is back." })))),
+      card("Sounds",
+        toggle(s, "on", "Sounds", "Silent in games and whenever something fills the screen"),
+        select(s, "pack", "Pack", { paper: "Paper", glass: "Glass", wood: "Wood" }),
+        slider(s, "volume", "Volume", 0, 100, "%"),
+        one("snap", "Snapping and tiling"), one("maximize", "Maximize and restore"), one("minimize", "Minimize"),
+        one("close", "Close"), one("swipe", "Desktops and task view"),
+        el("div", { className: "row" }, el("div", { className: "label" },
+          el("small", { textContent: "These play for what you do through Freeframe: gestures, hotkeys, corners and drag snapping. A window's own buttons stay silent." })))),
+    ];
+  },
+
   Hotkeys: () => {
     const rows = group => Object.entries(group).map(([action, label]) => {
       const hk = cfg.hotkeys.find(h => h.action === action);
@@ -536,7 +589,22 @@ const PAGES = {
         row("Extra games", "Program names, separated by commas", games),
         el("div", { className: "row warn", textContent: "This lowers anti-cheat risk but cannot guarantee it. If a game objects, quit Freeframe from the tray before playing." })),
       card("Appearance",
-        select(cfg, "app_theme", "Freeframe's own look", { auto: "Follow Windows", light: "Light paper", dark: "Dark paper" }, null, true)),
+        select(cfg, "app_style", "Style", { paper: "Warm paper", glass: "Liquid glass" }, "Also used by the top bar and widgets. Plain while on battery", true),
+        select(cfg, "app_theme", "Light or dark", { auto: "Follow Windows", light: "Light", dark: "Dark" }, null, true),
+        toggle(cfg, "match_wallpaper", "Colors follow the wallpaper", "Accent in Freeframe, the bar and widgets, and window borders", true),
+        toggle(cfg, "windows_accent", "Windows accent color follows the wallpaper",
+          "Start, taskbar, title bars and buttons across Windows. Your own color comes back when this is off or Freeframe quits"),
+        cfg.app_style === "glass" ? slider(cfg, "glass_solid", "How solid other apps are", 70, 100, "%",
+          "With glass, the taskbar is blurred and other apps let a little through. 100% leaves apps alone. Needs \"Style my windows\"") : null,
+        row("Share this look", "One file with colors and style only. No programs, scripts or file paths",
+          button("Save as theme", () => invoke("export_theme").then(ok => ok && toast("Theme saved")).catch(e => toast(e))),
+          button("Load a theme", () => invoke("import_theme").then(ok => ok && toast("Theme applied")).catch(e => toast(e))))),
+      cfg.app_style !== "glass" ? null : card("Deeper glass",
+        toggle(cfg, "deep_glass", "Glass inside Windows", "Start menu, quick settings, the Settings app and Calculator", true),
+        cfg.deep_glass ? slider(cfg, "deep_tint", "Tint", 0, 90, "%") : null,
+        deepProblem ? el("div", { className: "row warn", textContent: deepProblem }) : null,
+        el("div", { className: "row" }, el("div", { className: "label" }, el("small", {
+          textContent: "Loads a small Freeframe module into those four programs only. Never games or browsers. Switching it off restarts Start and quick settings; Settings and Calculator return to normal when reopened." })))),
       card("Updates",
         row("Version " + info[0], info[1] ? "Releases come from github.com/" + info[1] : "No update source is set up in this build",
           button("Check now", () => checkUpdate(true)), button("Releases page", () => invoke("open_release"))),
@@ -544,6 +612,8 @@ const PAGES = {
       card("Performance",
         select(cfg, "performance", "Resource use", { eco: "Eco: fewest wake-ups, no animation", balanced: "Balanced", smooth: "Smooth: fastest updates" })),
       card("App",
+        row("Walkthrough", "The first-run tour, where you can try each gesture", button("Show it again", () => welcome(0))),
+        toggle(cfg, "switcher", "Window switcher on Alt+Tab", "Large live previews. Off gives you the Windows one back"),
         row("Start with Windows", "Starts hidden in the tray", boot),
         row("Backup", "Imported files cannot add programs to launch",
           button("Export", () => invoke("export_settings").then(ok => ok && toast("Settings exported")).catch(e => toast(e))),
@@ -567,14 +637,18 @@ async function render() {
   const scroll = page.scrollTop;
   if (current === "App rules") apps = await invoke("open_apps");
   if (current === "Wallpaper") screenList = await invoke("screens");
-  if (current === "Taskbar") [switches, windhawk] = await Promise.all([invoke("taskbar_switches"), invoke("windhawk_installed")]);
-  const dark = cfg.app_theme === "dark" || (cfg.app_theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  if (current === "Taskbar") switches = await invoke("taskbar_switches");
+  if (current === "Settings") deepProblem = await invoke("deep_problem");
+  // from the settings in hand: asking the program now would get the old ones
+  const glassy = cfg.app_style === "glass" && !(await invoke("on_battery"));
+  applyAppearance({ theme: cfg.app_theme, style: glassy ? "glass" : "paper", colors: cfg.wallpaper.colors, match: cfg.match_wallpaper });
+  invoke("window_glass", { on: glassy, dark: document.documentElement.dataset.theme === "dark" });
   page.replaceChildren(...PAGES[current]().filter(Boolean));
   if (current === "Wallpaper") switcher.element.querySelector(".sw-preview video")?.play().catch(() => {});
   page.scrollTop = scroll;
   document.getElementById("nav").replaceChildren(...Object.keys(PAGES).map(name =>
     button(name, () => { current = name; page.scrollTop = 0; render(); }, name === current ? "on" : "")));
+  drawWelcome();
 }
 
 // ---------- command palette
@@ -602,6 +676,53 @@ search.onkeydown = e => {
   drawResults();
 };
 palette.onclick = e => { if (e.target === palette) palette.hidden = true; };
+
+// ---------- first-run walkthrough
+const tried = new Set();
+let welcomeStep = null;
+function welcome(step) {
+  welcomeStep = step;
+  drawWelcome();
+}
+function closeWelcome() {
+  welcomeStep = null;
+  cfg.welcomed = true;
+  save(); render();
+  document.getElementById("welcome").hidden = true;
+}
+function drawWelcome() {
+  if (welcomeStep === null) return;
+  const k = modName(), g = cfg.gestures;
+  const choose = (key, value, text) => button(text, () => { cfg[key] = value; save(); render(); }, cfg[key] === value ? "primary" : "");
+  const tryIt = (what, title, hint, scene) => [title, hint,
+    el("div", {}, el("div", { className: "stage" }, scene),
+      el("p", { className: tried.has(what) ? "done" : "waiting", textContent: tried.has(what) ? "Got it, that worked." : "Try it on any window now…" }))];
+  const steps = [
+    ["Welcome to Freeframe", "Pick how it should look. You can change this any time.",
+      el("div", {},
+        el("div", { className: "choices" }, choose("app_style", "paper", "Warm paper"), choose("app_style", "glass", "Liquid glass")),
+        el("div", { className: "choices" }, choose("app_theme", "auto", "Follow Windows"), choose("app_theme", "light", "Light"), choose("app_theme", "dark", "Dark")))],
+    tryIt("move", "Move", `Hold ${k} and drag a window from anywhere inside it.`, demo("move", { key: k })),
+    tryIt("resize", "Resize", `Hold ${k} and drag with the right button.`, demo("resize", { key: k })),
+    tryIt("swipe", "Swipe", `Hold ${k} and swipe with the ${g.swipe_button || "middle"} button.`, demo("swipe-left", { key: k, action: g.swipe_left })),
+    tryIt("wheel", "Scroll", `Hold ${k} and turn the wheel.`, demo("wheel", { key: k, action: "opacity" })),
+    ["Extras", "All off until you want them.",
+      el("div", {},
+        toggle(cfg, "switcher", "Window switcher on Alt+Tab", "Large live previews"),
+        toggle(cfg.top_bar, "on", "Top bar", "Music, timer and status at the top of the desktop"),
+        toggle(cfg.sounds, "on", "Sounds", "Soft sounds for snapping and closing"))],
+  ];
+  const [title, hint, body] = steps[welcomeStep];
+  const last = welcomeStep === steps.length - 1;
+  const box = document.getElementById("welcome");
+  box.hidden = false;
+  box.replaceChildren(el("section", { className: "card" },
+    el("small", { textContent: `Step ${welcomeStep + 1} of ${steps.length}` }), el("h2", { textContent: title }), el("p", { textContent: hint }), body,
+    el("div", { className: "steps" },
+      button("Skip the tour", closeWelcome),
+      welcomeStep ? button("Back", () => welcome(welcomeStep - 1)) : null,
+      button(last ? "Done" : "Next", () => last ? closeWelcome() : welcome(welcomeStep + 1), "primary"))));
+}
 
 // ---------- updates
 async function checkUpdate(asked) {
@@ -640,8 +761,14 @@ document.getElementById("pause").onclick = () => invoke("set_paused", { paused: 
   info = await invoke("app_info");
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render());
   await listen("palette", openPalette);
+  await listen("did", e => {
+    if (welcomeStep === null || tried.has(e.payload)) return;
+    tried.add(e.payload);
+    drawWelcome();
+  });
   await listen("config", e => { cfg = e.payload; switcher?.refresh(); render(); });
   await render();
+  if (!cfg.welcomed) welcome(0);
   await poll();
   if (await invoke("take_palette")) openPalette();
   if (cfg.check_updates && info[1]) checkUpdate(false);

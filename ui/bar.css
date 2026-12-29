@@ -1,0 +1,35 @@
+:root { --paper: 244 239 230; --ink: #2e2a24; --dim: #756c5f; --rule: #cfc4ae; --accent: #a4492c; --accent-ink: #fff8ef; --solid: .92; --h: 36px; }
+:root[data-theme="dark"] { --paper: 38 35 32; --ink: #ece5d8; --dim: #a39a8a; --rule: #4a443a; --accent: #d0704c; --accent-ink: #1d1612; }
+* { margin: 0; box-sizing: border-box; }
+html, body { background: transparent; overflow: hidden; user-select: none; }
+body { font: 12.5px "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--ink); }
+#island { display: inline-block; width: max-content; min-width: var(--h); max-width: 620px; background: rgb(var(--paper) / var(--solid)); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+/* the pill keeps one width, so opening it only grows downwards */
+body.mid #island { width: 340px; }
+.line { display: flex; align-items: center; justify-content: center; gap: 10px; height: calc(var(--h) - 2px); padding: 0 16px; white-space: nowrap; }
+button { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 6px; padding: 2px 6px; cursor: pointer; }
+button:hover { background: #8883; }
+.song { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: "Sitka Text", Georgia, serif; font-size: 13.5px; }
+.dim { color: var(--dim); }
+.drawer { padding: 8px 12px 10px; border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 9px; align-items: center; }
+.drawer .row { display: flex; gap: 6px; align-items: center; }
+.drawer .transport { gap: 18px; }
+.control { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; transition: background .15s, transform .1s; }
+.control svg { width: 18px; height: 18px; fill: currentColor; }
+.control.main { width: 40px; height: 40px; background: var(--accent); color: var(--accent-ink); }
+.control.main:hover { background: var(--accent); filter: brightness(1.1); }
+.control:active { transform: scale(.92); }
+.meter { width: 150px; height: 5px; border-radius: 3px; background: #8884; overflow: hidden; }
+.meter div { height: 100%; background: var(--accent); }
+.clock { font-variant-numeric: tabular-nums; font-weight: 600; }
+.grid { display: grid; grid-template-columns: repeat(7, 26px); text-align: center; row-gap: 2px; }
+.grid small { color: var(--dim); }
+.grid .today { color: var(--accent); font-weight: 700; }
+.grid .has { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--accent); }
+
+/* liquid glass: Windows blurs behind the window, this adds the tint and the light on the rim */
+:root[data-style="glass"] { --rule: #ffffff55; --dim: var(--ink); }
+:root[data-style="glass"] #island {
+  background: linear-gradient(160deg, rgb(var(--paper) / calc(var(--solid) * .60)), rgb(var(--paper) / calc(var(--solid) * .40)) 55%, rgb(var(--paper) / calc(var(--solid) * .54)));
+  box-shadow: inset 0 1px 0 #ffffff90, inset 0 0 14px #ffffff20; text-shadow: 0 0 6px rgb(var(--paper) / .9); }
+:root[data-style="glass"] .line .dim { opacity: .85; }

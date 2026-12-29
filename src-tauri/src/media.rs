@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Sessions;
 use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -113,12 +114,15 @@ unsafe fn capture(audio: &Audio) -> windows::core::Result<()> {
 pub struct Playing {
     pub title: String,
     pub artist: String,
+    pub playing: bool,
 }
 
 pub fn now_playing() -> Option<Playing> {
     let session = Sessions::RequestAsync().ok()?.get().ok()?.GetCurrentSession().ok()?;
     let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-    Some(Playing { title: props.Title().ok()?.to_string(), artist: props.Artist().ok()?.to_string() })
+    let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
+    let playing = status == windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    Some(Playing { title: props.Title().ok()?.to_string(), artist: props.Artist().ok()?.to_string(), playing })
 }
 
 #[derive(Default)]
@@ -146,6 +150,25 @@ pub fn memory_percent() -> u32 {
     let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     let _ = unsafe { GlobalMemoryStatusEx(&mut m) };
     m.dwMemoryLoad
+}
+
+/// Speaker volume in percent, and whether it is muted.
+pub fn volume() -> Option<(u32, bool)> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = devices.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
+        let level = (volume.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as u32;
+        Some((level, volume.GetMute().ok()?.as_bool()))
+    }
+}
+
+/// Charge in percent and whether it is plugged in; nothing on a desktop PC.
+pub fn battery() -> Option<(u32, bool)> {
+    let mut p = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut p) }.ok()?;
+    (p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100).then_some((p.BatteryLifePercent as u32, p.ACLineStatus == 1))
 }
 
 pub fn on_battery() -> bool {

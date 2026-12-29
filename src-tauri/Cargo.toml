@@ -1,10 +1,11 @@
 [package]
 name = "freeframe"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.96"
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -19,6 +20,7 @@ windows = { version = "0.61", features = [
   "Media_Control",
   "Win32_Foundation",
   "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
   "Win32_Security_Cryptography",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
@@ -29,6 +31,7 @@ windows = { version = "0.61", features = [
   "Win32_UI_Shell",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_UI_Controls",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",

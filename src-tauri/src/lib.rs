@@ -1,16 +1,24 @@
+pub mod accent;
+pub mod bar;
 pub mod cards;
 pub mod config;
 pub mod desktop;
 pub mod keys;
 pub mod library;
 pub mod media;
+pub mod pip;
+pub mod sound;
 pub mod wallpaper;
 pub mod web;
 pub mod engine;
 pub mod geometry;
+pub mod glass;
+pub mod inject;
 pub mod guard;
 pub mod looks;
 pub mod steam;
+pub mod switcher;
+pub mod theme;
 pub mod taskbar;
 pub mod win;
 
@@ -144,14 +152,23 @@ async fn wallhaven_search(query: String, sort: String, page: u32) -> Result<Vec<
     library::wallhaven(&query, &sort, page)
 }
 
+fn usable_colors(item: &library::Item) -> Option<[String; 3]> {
+    (item.colors.len() == 3 && item.colors.iter().all(|c| looks::colorref(c).is_some()))
+        .then(|| std::array::from_fn(|i| item.colors[i].clone()))
+}
+
 #[tauri::command]
 async fn apply_wallpaper(handle: AppHandle, item: library::Item) -> Result<(), String> {
     if item.kind == "engine" {
         // Wallpaper Engine draws this one; get out of its way
         steam::show_in_engine(std::path::Path::new(&item.path))?;
+        let colors = usable_colors(&item);
         change(&handle, |c| {
             c.wallpaper.enabled = false;
             c.wallpaper.handed_off = true;
+            if let Some(colors) = colors {
+                c.wallpaper.colors = colors;
+            }
         });
         return Ok(());
     }
@@ -166,8 +183,7 @@ async fn apply_wallpaper(handle: AppHandle, item: library::Item) -> Result<(), S
     if let Some(f) = &file {
         let _ = handle.asset_protocol_scope().allow_file(f);
     }
-    let colors: Option<[String; 3]> = (item.colors.len() == 3 && item.colors.iter().all(|c| looks::colorref(c).is_some()))
-        .then(|| std::array::from_fn(|i| item.colors[i].clone()));
+    let colors = usable_colors(&item);
     change(&handle, |c| {
         c.wallpaper.handed_off = false;
         c.wallpaper.enabled = true;
@@ -221,11 +237,6 @@ fn set_taskbar_switch(name: String, value: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn windhawk_installed() -> bool {
-    taskbar::windhawk_installed()
-}
-
-#[tauri::command]
 fn get_cards(app: State<App>) -> config::Cards {
     app.cfg.lock().unwrap().cards.clone()
 }
@@ -233,6 +244,88 @@ fn get_cards(app: State<App>) -> config::Cards {
 #[tauri::command]
 fn set_events(handle: AppHandle, events: Vec<config::Event>) {
     change(&handle, |c| c.cards.calendar.events = events);
+}
+
+#[tauri::command]
+async fn bar_state(app: State<'_, App>, part: String) -> Result<serde_json::Value, String> {
+    let cfg = app.cfg.lock().unwrap().clone();
+    Ok(bar::state(&part, &cfg))
+}
+
+#[tauri::command]
+async fn bar_size(window: tauri::WebviewWindow, width: f64, height: f64) {
+    bar::resize(window.app_handle(), window.label(), width, height);
+}
+
+/// Makes the settings window really see-through (blurred) or solid again.
+#[tauri::command]
+fn window_glass(window: tauri::WebviewWindow, on: bool, dark: bool) {
+    if let Ok(h) = window.hwnd() {
+        glass::apply(win::hwnd(h.0 as isize), on, dark, false);
+    }
+}
+
+#[tauri::command]
+fn switcher_view() -> switcher::View {
+    switcher::view()
+}
+
+#[tauri::command]
+fn switcher_pick(index: usize) {
+    switcher::pick(index);
+}
+
+#[tauri::command]
+fn switcher_key(key: String) {
+    switcher::key(&key);
+}
+
+#[tauri::command]
+async fn export_theme(handle: AppHandle) -> Result<bool, String> {
+    let chosen = handle.dialog().file().add_filter("Freeframe theme", &["fftheme"])
+        .set_file_name("my-look.fftheme").blocking_save_file();
+    let Some(path) = chosen.and_then(|p| p.into_path().ok()) else { return Ok(false) };
+    let look = theme::Theme::of(&handle.state::<App>().cfg.lock().unwrap());
+    let text = serde_json::to_string_pretty(&look).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+async fn import_theme(handle: AppHandle) -> Result<bool, String> {
+    let chosen = handle.dialog().file().add_filter("Freeframe theme", &["fftheme"]).blocking_pick_file();
+    let Some(path) = chosen.and_then(|p| p.into_path().ok()) else { return Ok(false) };
+    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 100_000 {
+        return Err("This is not a Freeframe theme".into());
+    }
+    let look = theme::Theme::read(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)?;
+    change(&handle, |c| look.apply(c));
+    Ok(true)
+}
+
+/// The "Try" buttons: plays even while sounds are switched off.
+#[tauri::command]
+fn try_sound(mut sounds: config::Sounds, kind: String) {
+    sounds.on = true;
+    (sounds.snap, sounds.maximize, sounds.minimize, sounds.close, sounds.swipe) = (true, true, true, true, true);
+    sound::play(&sounds, &kind);
+}
+
+#[tauri::command]
+fn deep_problem() -> String {
+    inject::problem()
+}
+
+#[tauri::command]
+fn on_battery() -> bool {
+    media::on_battery()
+}
+
+/// The look every one of our windows shares.
+#[tauri::command]
+async fn theme(app: State<'_, App>) -> Result<serde_json::Value, String> {
+    let c = app.cfg.lock().unwrap().clone();
+    Ok(serde_json::json!({ "theme": c.app_theme, "style": glass::style(&c), "colors": c.wallpaper.colors, "match": c.match_wallpaper }))
 }
 
 #[tauri::command]
@@ -299,6 +392,8 @@ pub fn restore_everything() {
     looks::Looks::recover();
     taskbar::restore();
     desktop::show_icons(true);
+    accent::restore();
+    inject::shutdown();
 }
 
 /// Opens a file picker. `kind`: image, video, web, shader, program.
@@ -309,6 +404,7 @@ async fn pick_file(handle: AppHandle, kind: String) -> Option<String> {
         "video" => ("Videos", &["mp4", "webm", "mkv", "mov"]),
         "web" => ("Web pages", &["html", "htm"]),
         "shader" => ("Shaders", &["glsl", "frag", "txt"]),
+        "sound" => ("WAV sounds", &["wav"]),
         _ => ("Programs and shortcuts", &["exe", "lnk", "bat", "url"]),
     };
     let path = handle.dialog().file().add_filter(name, types).blocking_pick_file()?.into_path().ok()?;
@@ -474,13 +570,6 @@ const SITES: &[(&str, &str, &str)] = &[
     ("shadertoy", "Shadertoy: shaders", "https://www.shadertoy.com/"),
 ];
 
-/// Pages for deeper taskbar and Start styling; not part of the wallpaper menu.
-const TOOL_SITES: &[(&str, &str)] = &[
-    ("windhawk", "https://windhawk.net/"),
-    ("taskbar_styler", "https://windhawk.net/mods/windows-11-taskbar-styler"),
-    ("start_styler", "https://windhawk.net/mods/windows-11-start-menu-styler"),
-];
-
 #[tauri::command]
 fn free_sites() -> Vec<(&'static str, &'static str)> {
     SITES.iter().map(|s| (s.0, s.1)).collect()
@@ -493,7 +582,6 @@ fn open_site(handle: AppHandle, name: String) -> Result<(), String> {
         other => SITES
             .iter()
             .map(|s| (s.0, s.2))
-            .chain(TOOL_SITES.iter().copied())
             .find(|s| s.0 == other)
             .map(|s| s.1)
             .ok_or("unknown site")?,
@@ -558,6 +646,9 @@ fn stop(handle: &AppHandle) {
     if let Some(wall) = app.wall.get() {
         wall.stop();
     }
+    bar::unreserve();
+    accent::restore();
+    inject::shutdown();
     app.engine.shutdown();
 }
 
@@ -592,6 +683,9 @@ pub fn run() {
                 }),
                 Event::NextWallpaper => next_wallpaper(&handle),
                 Event::OpenPicker => open_picker_window(&handle),
+                Event::Did(what) => {
+                    let _ = handle.emit("did", what);
+                }
                 Event::LooksOff => {
                     let mut c = shared.lock().unwrap();
                     c.looks_enabled = false;
@@ -611,6 +705,8 @@ pub fn run() {
             });
             let status = engine.status.clone();
             allow_wallpaper_file(app.handle(), &cfg.lock().unwrap());
+            switcher::init(app.handle().clone(), cfg.clone());
+            inject::start(cfg.clone());
             app.manage(App { cfg: cfg.clone(), engine, wall: Default::default() });
             let wall = wallpaper::start(app.handle().clone(), cfg, status);
             let _ = app.state::<App>().wall.set(wall);
@@ -664,8 +760,9 @@ pub fn run() {
             open_picker, close_picker, library, pick_folder, wallhaven_search, apply_wallpaper, set_favourites,
             take_palette, free_sites, open_site, open_workshop_page, workshop_subscribe, workshop_search, has_steam_key,
             save_steam_key, forget_steam_key, add_files,
-            wallpaper_for, screens, taskbar_switches, set_taskbar_switch, windhawk_installed, get_cards, set_events,
-            now_playing, find_city, weather, check_update, open_release, app_info, install_update
+            wallpaper_for, screens, taskbar_switches, set_taskbar_switch, get_cards, set_events,
+            now_playing, find_city, weather, check_update, open_release, app_info, install_update,
+            bar_state, bar_size, theme, window_glass, on_battery, deep_problem, try_sound, switcher_view, switcher_pick, switcher_key, export_theme, import_theme
         ])
         .build(tauri::generate_context!())
         .expect("Freeframe failed to start")

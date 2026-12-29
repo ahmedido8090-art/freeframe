@@ -74,6 +74,18 @@ function draw() {
 }
 
 // ---------- widgets
+let glassy = false;
+function glaze() {
+  for (const el of document.querySelectorAll(".w")) liquid(el, glassy && !!cfg.panels);
+}
+async function look() {
+  const t = await invoke("theme");
+  const next = t.style === "glass";
+  document.documentElement.dataset.style = t.style;
+  if (next !== glassy) { glassy = next; if (cfg) glaze(); }
+  setTimeout(look, 3000);
+}
+look();
 const make = (tag, className, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
 
 function buildWidgets() {
@@ -91,6 +103,7 @@ function buildWidgets() {
     spots[Math.min(w.place, 8)].append(el);
   }
   updateWidgets();
+  if (glassy) glaze();
 }
 
 function updateWidgets() {

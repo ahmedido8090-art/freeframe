@@ -8,16 +8,22 @@ document.getElementById("title").textContent = { music: "Now playing", weather: 
 
 async function music() {
   const song = make("div", { className: "song" }), by = make("div", { className: "by" });
-  const press = (label, action, title) => make("button", { textContent: label, title, onclick: async () => {
+  const press = (icon, action, title, className) => control(icon, title, async () => {
     await invoke("run_action_quiet", { action });
     setTimeout(update, 600);
-  } });
-  body.replaceChildren(song, by, make("div", { className: "controls" },
-    press("⏮", "media_prev", "Previous"), press("⏯", "media_play", "Play or pause"), press("⏭", "media_next", "Next")));
+  }, className);
+  const buttons = make("div", { className: "controls" });
+  let shown = null;
+  body.replaceChildren(song, by, buttons);
   async function update() {
     const p = await invoke("now_playing");
     song.textContent = p?.title || "Nothing playing";
     by.textContent = p?.artist || "";
+    if (shown !== !!p?.playing) {
+      shown = !!p?.playing;
+      buttons.replaceChildren(press("previous", "media_prev", "Previous"),
+        press(shown ? "pause" : "play", "media_play", shown ? "Pause" : "Play", "main"), press("next", "media_next", "Next"));
+    }
   }
   await update();
   setInterval(update, 3000);
@@ -82,4 +88,9 @@ async function calendar() {
   draw();
 }
 
+async function look() {
+  applyAppearance(await invoke("theme"));
+  setTimeout(look, 2000);
+}
+look();
 ({ music, weather, calendar })[kind]?.();

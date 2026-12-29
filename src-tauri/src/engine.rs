@@ -3,7 +3,7 @@
 use crate::config::{self, Config, Layout, SavedWindow};
 use crate::geometry::{self, Rect};
 use crate::looks::{colorref, Looks};
-use crate::{desktop, guard, keys, taskbar, win};
+use crate::{desktop, glass, guard, keys, pip, sound, switcher, taskbar, win};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -51,6 +51,8 @@ pub enum Event {
     ToggleWallpaper,
     NextWallpaper,
     OpenPicker,
+    /// a gesture was used, so the walkthrough can tick it off
+    Did(String),
 }
 
 pub struct Engine {
@@ -145,7 +147,7 @@ fn modifier_down(m: &str) -> bool {
 }
 
 /// Stops Windows from opening the Start menu or an app menu when the modifier is released.
-fn mask_modifier() {
+pub(crate) fn mask_modifier() {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: flags, ..Default::default() } },
@@ -479,7 +481,7 @@ impl State {
         self.game_pause = self.pause_reason();
         desktop::show_icons(!self.cfg.hide_icons);
         taskbar::restore();
-        taskbar::apply(&self.cfg.taskbar);
+        taskbar::apply(&self.cfg.taskbar, self.glass());
         self.sync_input();
         unsafe {
             // out-of-context event hooks run in our process; nothing is injected
@@ -514,6 +516,7 @@ impl State {
             self.tick();
         }
         self.release_input();
+        switcher::keyboard(false);
         self.finish_fades();
         self.release_still(true);
         self.looks.restore_all();
@@ -538,7 +541,10 @@ impl State {
             }
             WM_DRAG_MOVE => self.drag_move(),
             WM_DRAG_END => self.drag_end(),
-            WM_WHEEL => self.wheel(m.wParam.0 as isize, m.lParam.0),
+            WM_WHEEL => {
+                (self.emit)(Event::Did("wheel".into()));
+                self.wheel(m.wParam.0 as isize, m.lParam.0)
+            }
             WM_DOUBLE => {
                 let a = self.cfg.gestures.double_click.clone();
                 self.gesture(&a, m.wParam.0 as isize);
@@ -556,7 +562,7 @@ impl State {
                 self.cfg = *cfg;
                 self.wheel_opacity.clear();
                 self.tiled.clear();
-                taskbar::apply(&self.cfg.taskbar);
+                taskbar::apply(&self.cfg.taskbar, self.glass());
                 desktop::show_icons(!self.cfg.hide_icons);
                 self.release_input();
                 self.sync_input();
@@ -609,6 +615,7 @@ impl State {
     /// they are fully removed, not merely ignored.
     fn sync_input(&mut self) {
         self.release_input();
+        switcher::keyboard(self.cfg.switcher && !self.paused());
         let mut errors = vec![];
         if !self.paused() {
             for h in self.cfg.hotkeys.clone() {
@@ -700,6 +707,11 @@ impl State {
             .collect()
     }
 
+    /// Whether glass is on, and if so whether it is dark.
+    fn glass(&self) -> Option<bool> {
+        (glass::style(&self.cfg) == "glass").then(|| glass::dark(&self.cfg))
+    }
+
     fn apply_looks(&mut self) {
         if self.paused() {
             return;
@@ -707,6 +719,8 @@ impl State {
         let fg = win::id(win::foreground());
         let on = self.cfg.looks_enabled;
         let rainbow = (on && self.cfg.rainbow).then(|| hsv_colorref(self.hue));
+        let see_through = (on && self.glass().is_some() && self.cfg.glass_solid < 100)
+            .then(|| (self.cfg.glass_solid.max(70) as u32 * 255 / 100) as u8);
         for id in self.targets() {
             if self.fades.contains_key(&id) {
                 continue;
@@ -715,6 +729,12 @@ impl State {
             let mut look = if on { self.cfg.look.clone() } else { Default::default() };
             if let Some(r) = self.cfg.rules.iter().find(|r| on && r.exe.eq_ignore_ascii_case(&exe)) {
                 look = look.merged(&r.look);
+            }
+            // glass: other apps let the desktop through a little, never a video
+            // or anything else that fills the screen
+            if look.opacity.is_none() && !win::is_fullscreen(win::hwnd(id)) {
+                look.opacity = see_through;
+                look.inactive_opacity = look.inactive_opacity.or(see_through);
             }
             if let Some(&a) = self.wheel_opacity.get(&id) {
                 look.opacity = Some(a);
@@ -791,6 +811,10 @@ impl State {
     fn check_guard(&mut self) {
         let reason = self.pause_reason();
         if reason != self.game_pause {
+            // nothing of ours stays floating over a game
+            if reason.as_deref().is_some_and(|r| r != "fullscreen app in front") {
+                pip::close_all();
+            }
             let was = self.paused();
             self.game_pause = reason;
             if was != self.paused() {
@@ -823,7 +847,7 @@ impl State {
         }
         if now - self.bar_at >= Duration::from_millis(700) {
             self.bar_at = now;
-            taskbar::apply(&self.cfg.taskbar);
+            taskbar::apply(&self.cfg.taskbar, self.glass());
         }
         self.fade();
         self.release_still(false);
@@ -1027,6 +1051,9 @@ impl State {
         let trail = std::mem::take(&mut self.trail);
         let h = win::hwnd(d.window);
         let (dx, dy) = (d.now.0 - d.start.0, d.now.1 - d.start.1);
+        if dx.abs() + dy.abs() >= 20 && !matches!(d.kind, Kind::Press { .. }) {
+            (self.emit)(Event::Did(if d.kind == Kind::Move { "move" } else { "resize" }.into()));
+        }
         self.shake = (0, 0, VecDeque::new(), false);
         if let Kind::Press { button } = d.kind {
             return self.press_end(d.window, button);
@@ -1045,6 +1072,7 @@ impl State {
         if m.edge_snap {
             if let Some(zone) = geometry::edge_zone(d.now.0, d.now.1, area, m.gap) {
                 self.move_visible(d.window, zone);
+                self.chime("snap");
                 return;
             }
         }
@@ -1120,7 +1148,15 @@ impl State {
         self.apply_looks();
     }
 
+    /// Never heard over a game or anything else filling the screen.
+    fn chime(&self, kind: &str) {
+        if !self.paused() && !win::is_fullscreen(win::foreground()) {
+            sound::play(&self.cfg.sounds, kind);
+        }
+    }
+
     fn gesture(&mut self, action: &str, id: isize) {
+        (self.emit)(Event::Did("swipe".into()));
         self.instant = self.cfg.gestures.instant;
         self.action_on(action, id);
         self.instant = false;
@@ -1292,6 +1328,7 @@ impl State {
             "wallpaper_toggle" => return (self.emit)(Event::ToggleWallpaper),
             "wallpaper_next" => return (self.emit)(Event::NextWallpaper),
             "wallpaper_picker" => return (self.emit)(Event::OpenPicker),
+            "switcher" if !self.paused() => return switcher::open_sticky(),
             "" => return,
             _ => {}
         }
@@ -1299,6 +1336,9 @@ impl State {
             return;
         }
         if keys::system_action(a) {
+            if matches!(a, "desktop_prev" | "desktop_next" | "task_view" | "show_desktop") {
+                self.chime("swipe");
+            }
             return;
         }
         if let Some(target) = a.strip_prefix("run:") {
@@ -1327,9 +1367,11 @@ impl State {
             for (i, r) in list.iter().zip(geometry::tile(kind, list.len(), area, gap)) {
                 self.move_visible(*i, r);
             }
+            self.chime("snap");
             return;
         }
         if a == "minimize_all" {
+            self.chime("minimize");
             for i in self.targets() {
                 self.hold_still(i);
                 win::minimize(win::hwnd(i));
@@ -1352,9 +1394,17 @@ impl State {
         if let Some(corner) = a.strip_prefix("quarter_") {
             let q = geometry::tile("grid", 4, area, gap);
             let i = ["tl", "tr", "bl", "br"].iter().position(|c| *c == corner).unwrap_or(0);
+            self.chime("snap");
             return self.move_visible(id, q[i]);
         }
         let halves = geometry::tile("columns", 2, area, gap);
+        match a {
+            "snap_left" | "snap_right" | "center" | "next_monitor" => self.chime("snap"),
+            "maximize" => self.chime("maximize"),
+            "minimize" | "minimize_others" => self.chime("minimize"),
+            "close" => self.chime("close"),
+            _ => {}
+        }
         match a {
             "snap_left" => self.move_visible(id, halves[0]),
             "snap_right" => self.move_visible(id, halves[1]),
@@ -1381,10 +1431,15 @@ impl State {
                     }
                 }
             }
-            "pip" => {
-                let (w, ht) = (area.w / 4, area.h / 4);
-                win::set_topmost(h, true);
-                self.move_visible(id, Rect::new(area.right() - w - 16, area.bottom() - ht - 16, w, ht));
+            "pip" => pip::toggle(id),
+            // the browser's own pop-out, which also shows protected video
+            "video_pip" => {
+                if self.procs.get(&win::pid(h)).is_some_and(|exe| exe.eq_ignore_ascii_case("firefox.exe")) {
+                    win::activate(h);
+                    keys::firefox_pip();
+                } else {
+                    pip::toggle(id);
+                }
             }
             "center" => {
                 let (w, ht) = (area.w * 2 / 3, area.h * 3 / 4);

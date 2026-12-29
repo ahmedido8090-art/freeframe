@@ -355,6 +355,61 @@ pub struct Card {
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
+pub struct TopBar {
+    pub on: bool,
+    /// above every window, with maximized windows kept below it
+    pub always: bool,
+    pub height: u32,
+    /// percent
+    pub opacity: u32,
+    /// show processor and memory use
+    pub stats: bool,
+}
+
+impl Default for TopBar {
+    fn default() -> Self {
+        TopBar { on: false, always: false, height: 36, opacity: 92, stats: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Sounds {
+    pub on: bool,
+    /// "paper", "glass" or "wood"
+    pub pack: String,
+    pub volume: u32,
+    pub snap: bool,
+    pub maximize: bool,
+    pub minimize: bool,
+    pub close: bool,
+    pub swipe: bool,
+    /// the user's own WAV files, by action
+    pub files: std::collections::HashMap<String, String>,
+}
+
+impl Sounds {
+    pub fn wants(&self, kind: &str) -> bool {
+        match kind {
+            "snap" => self.snap,
+            "maximize" => self.maximize,
+            "minimize" => self.minimize,
+            "close" => self.close,
+            "swipe" => self.swipe,
+            _ => false,
+        }
+    }
+}
+
+impl Default for Sounds {
+    fn default() -> Self {
+        Sounds { on: false, pack: "paper".into(), volume: 50, snap: true, maximize: true, minimize: true,
+            close: true, swipe: true, files: Default::default() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct Cards {
     pub music: Card,
     pub weather: Card,
@@ -411,8 +466,24 @@ pub struct Config {
     pub taskbar: crate::taskbar::Taskbar,
     pub animations: Animations,
     pub cards: Cards,
+    pub top_bar: TopBar,
+    pub sounds: Sounds,
+    /// replace Alt+Tab with our window switcher
+    pub switcher: bool,
+    /// percent; how solid other apps' windows are while the style is glass
+    pub glass_solid: u8,
+    /// the first-run walkthrough has been seen or skipped
+    pub welcomed: bool,
+    /// set the Windows accent color from the wallpaper
+    pub windows_accent: bool,
+    /// glass inside the Start menu, quick settings, Settings and Calculator
+    pub deep_glass: bool,
+    /// percent of tint in that glass
+    pub deep_tint: u8,
     /// "auto", "light" or "dark"
     pub app_theme: String,
+    /// "paper" or "glass"
+    pub app_style: String,
     pub check_updates: bool,
 }
 
@@ -437,6 +508,7 @@ impl Default for Config {
                 hk("tile_grid", "ctrl+alt+shift+g"),
                 hk("tile_main", "ctrl+alt+shift+m"),
                 hk("topmost", "ctrl+alt+shift+t"),
+                hk("pip", "ctrl+alt+shift+p"),
                 hk("next_monitor", "ctrl+alt+shift+n"),
                 hk("restore_all", "ctrl+alt+shift+r"),
             ],
@@ -453,7 +525,16 @@ impl Default for Config {
             taskbar: Default::default(),
             animations: Animations { open: String::new(), duration_ms: 180, close: false },
             cards: Cards::default(),
+            top_bar: TopBar::default(),
+            sounds: Sounds::default(),
+            switcher: false,
+            glass_solid: 92,
+            welcomed: false,
+            windows_accent: false,
+            deep_glass: false,
+            deep_tint: 30,
             app_theme: "auto".into(),
+            app_style: "paper".into(),
             check_updates: true,
         }
     }
@@ -462,6 +543,10 @@ impl Default for Config {
 impl Config {
     /// Imported files must not be able to make a gesture start a program.
     pub fn strip_programs(&mut self) {
+        // only the person at this computer switches on loading into other programs
+        self.deep_glass = false;
+        // a file path in someone else's settings could point anywhere
+        self.sounds.files.clear();
         let drop = |a: &mut String| {
             if a.starts_with("run:") {
                 a.clear();

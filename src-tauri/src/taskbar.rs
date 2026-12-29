@@ -1,7 +1,7 @@
 //! Taskbar transparency and hiding, plus the taskbar and Start switches Windows
-//! itself offers in the registry. Nothing is injected into Explorer.
+//! itself offers in the registry. Nothing is loaded into Explorer.
 
-use crate::{config, win};
+use crate::{config, glass, win};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::core::{w, HSTRING, PCWSTR};
@@ -27,6 +27,7 @@ impl Default for Taskbar {
 
 /// True once we changed something, so an untouched taskbar is never "restored".
 static TOUCHED: AtomicBool = AtomicBool::new(false);
+static BLURRED: AtomicBool = AtomicBool::new(false);
 const MARKER: &str = "taskbar.changed";
 
 fn bars() -> Vec<HWND> {
@@ -53,7 +54,13 @@ fn appbar(state: Option<u32>) -> u32 {
     }
 }
 
-fn set_bar(h: HWND, opacity: u8, hidden: bool) {
+fn set_bar(h: HWND, opacity: u8, hidden: bool, glass: Option<bool>) {
+    // Explorer puts its own look back now and then, so this is repeated
+    if let Some(dark) = glass {
+        glass::blur(h, true, dark);
+    } else if BLURRED.load(Ordering::Relaxed) {
+        glass::blur(h, false, false);
+    }
     let ex = win::ex_style(h);
     if opacity < 100 {
         if ex & WS_EX_LAYERED.0 == 0 {
@@ -71,9 +78,10 @@ fn set_bar(h: HWND, opacity: u8, hidden: bool) {
     }
 }
 
-/// Called periodically: Explorer resets these now and then.
-pub fn apply(t: &Taskbar) {
-    let wanted = *t != Taskbar::default();
+/// Called periodically: Explorer resets these now and then. `glass` is set while
+/// the glass style is on, saying whether it is the dark one.
+pub fn apply(t: &Taskbar, glass: Option<bool>) {
+    let wanted = *t != Taskbar::default() || glass.is_some();
     if !wanted && !TOUCHED.load(Ordering::Relaxed) {
         return;
     }
@@ -88,8 +96,9 @@ pub fn apply(t: &Taskbar) {
         appbar(Some(auto));
     }
     for h in bars() {
-        set_bar(h, t.opacity, t.hidden);
+        set_bar(h, t.opacity, t.hidden, glass);
     }
+    BLURRED.store(glass.is_some(), Ordering::Relaxed);
     if !wanted {
         TOUCHED.store(false, Ordering::Relaxed);
         let _ = std::fs::remove_file(marker);
@@ -100,7 +109,9 @@ pub fn apply(t: &Taskbar) {
 pub fn restore() {
     if TOUCHED.load(Ordering::Relaxed) || config::dir().join(MARKER).exists() {
         TOUCHED.store(true, Ordering::Relaxed);
-        apply(&Taskbar::default());
+        // a run that ended badly may have left the blur on
+        BLURRED.store(true, Ordering::Relaxed);
+        apply(&Taskbar::default(), None);
     }
 }
 
@@ -151,11 +162,4 @@ pub fn set_switch(name: &str, data: u32) -> Result<(), String> {
             SMTO_ABORTIFHUNG, 300, None);
     }
     Ok(())
-}
-
-pub fn windhawk_installed() -> bool {
-    ["ProgramFiles", "ProgramFiles(x86)"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .any(|p| std::path::Path::new(&p).join("Windhawk/windhawk.exe").exists())
 }

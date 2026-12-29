@@ -13,7 +13,8 @@ Studio C++ build tools and WebView2.
 
 ## Safety
 
-- No code is injected into other processes and their memory is never read.
+- Unless you switch on "Deeper glass", no code is loaded into other programs. Their memory
+  is never read, and games are never touched.
 - It does use a low-level mouse hook and global hotkeys. Both are removed while a
   known game or a fullscreen app is running.
 - This lowers anti-cheat risk but cannot guarantee it. Not verified with any anti-cheat
@@ -46,12 +47,59 @@ destroyed when closed. Presets: Battery saver, Balanced, Best looking.
 
 ## Taskbar, widgets and animations
 
-- Taskbar transparency and hiding, plus Windows' own taskbar and Start switches. Nothing is
-  injected. For deeper restyling the app links to Windhawk, which you install yourself; close
-  it before playing games with anti-cheat.
+- Taskbar transparency and hiding, plus Windows' own taskbar and Start switches. Neither needs injection.
 - Clickable music, weather (Open-Meteo) and calendar widgets on the desktop.
 - A different wallpaper per screen or by time of day.
 - Optional fade, rise or drop when windows open.
+
+## Picture in picture
+
+`Ctrl+Alt+Shift+P` (or a gesture you choose) keeps a small live copy of a window on top.
+Drag to move, wheel to resize, Ctrl+wheel to fade, Shift+drag to crop, click to go to
+the window, right-click to close. Protected video shows black in a copy; use the
+browser's own picture-in-picture for that.
+
+## Sounds
+
+Optional soft sounds (Paper, Glass or Wood, or your own WAV files) for snapping,
+maximizing, minimizing, closing and switching desktops. Off by default, and silent in
+games and fullscreen apps.
+
+## Top bar
+
+A pill (now playing, music controls, timer, volume) and a status island with a calendar. Desktop only by default, or always on top with maximized windows
+kept below it. It steps aside for fullscreen apps and games. No injection.
+
+## Look
+
+Warm paper or liquid glass, light or dark, with colors taken from your wallpaper if you like.
+With glass, the taskbar is blurred and other apps' windows are slightly see-through.
+Glass is drawn plain on battery.
+
+## Window switcher
+
+An optional replacement for Alt+Tab with large live previews. Arrows or Tab to move, let go
+of Alt to switch, Esc to cancel. It can also be opened from a gesture or hotkey.
+
+## Sharing a look
+
+Settings can save your colors and style as one `.fftheme` file. A theme holds only look
+settings: no programs, scripts, shortcuts or file paths are read from it.
+
+## Deeper glass
+
+Off by default. With Liquid glass on, this also gives glass to the Start menu, quick
+settings, the Settings app and Calculator.
+
+**Warning:** it works by loading a small module into those four Windows programs. The chance
+of an anti-cheat ban is believed to be very small, but it is never zero. Use it at your own
+risk. It never loads into games, and it is removed from Start and quick settings while a game
+runs. Windows updates can break it.
+
+## Windows accent color
+
+Optional: the Windows accent color follows the wallpaper. Your own color is saved first and
+put back when you switch this off or quit.
 
 ## Install
 

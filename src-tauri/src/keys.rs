@@ -57,6 +57,29 @@ pub fn system_action(name: &str) -> bool {
 }
 
 /// Opens a program or file the user picked for a gesture or hotkey.
+/// Firefox's own shortcut for popping the video out (Ctrl+Shift+]). Keys still held
+/// from our hotkey are let go first, or Firefox would see a different shortcut.
+pub fn firefox_pip() {
+    let key = |k: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: k, dwFlags: flags, ..Default::default() } },
+    };
+    let down = KEYBD_EVENT_FLAGS(0);
+    let inputs = [
+        key(VK_MENU, KEYEVENTF_KEYUP),
+        key(VK_LWIN, KEYEVENTF_KEYUP),
+        key(VK_LCONTROL, down),
+        key(VK_LSHIFT, down),
+        key(VK_OEM_6, down),
+        key(VK_OEM_6, KEYEVENTF_KEYUP),
+        key(VK_LSHIFT, KEYEVENTF_KEYUP),
+        key(VK_LCONTROL, KEYEVENTF_KEYUP),
+    ];
+    unsafe {
+        SendInput(&inputs, size_of::<INPUT>() as i32);
+    }
+}
+
 pub fn open(target: &str) {
     unsafe {
         ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL);

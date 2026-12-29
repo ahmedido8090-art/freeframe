@@ -1,7 +1,13 @@
 * { margin: 0; box-sizing: border-box; }
 html, body { height: 100%; overflow: hidden; }
-body { display: flex; flex-direction: column; background: #f4efe6; color: #2e2a24; font: 13px "Segoe UI", sans-serif; user-select: none; border: 1px solid #d8cfbf; }
-@media (prefers-color-scheme: dark) { body { background: #262320; color: #ece5d8; border-color: #45403a; } }
+:root { --accent: #a4492c; --accent-ink: #fff8ef; }
+body { display: flex; flex-direction: column; background: #f4efe6; color: #2e2a24; font: 13px "Segoe UI", sans-serif; user-select: none; border: 1px solid #d8cfbf; border-radius: 8px; }
+:root[data-theme="dark"] { --accent: #d0704c; --accent-ink: #1d1612; }
+:root[data-theme="dark"] body { background: #262320; color: #ece5d8; border-color: #45403a; }
+html { background: transparent; }
+:root[data-style="glass"] body { border-color: #ffffff55; background: linear-gradient(160deg, #fbf7ee99, #fbf7ee55 55%, #fbf7ee80);
+  box-shadow: inset 0 1px 0 #ffffffb0, inset 0 0 18px #ffffff26; }
+:root[data-style="glass"][data-theme="dark"] body { background: linear-gradient(160deg, #26232099, #26232055 55%, #26232080); box-shadow: inset 0 1px 0 #ffffff55, inset 0 0 18px #ffffff14; }
 header { padding: 6px 12px 4px; cursor: move; font-family: "Sitka Text", Georgia, serif; font-style: italic; opacity: .75; border-bottom: 1px solid #8885; }
 main { flex: 1; min-height: 0; padding: 8px 12px 10px; }
 button { font: inherit; color: inherit; background: transparent; border: 1px solid #8886; border-radius: 3px; padding: 3px 10px; cursor: pointer; }
@@ -9,8 +15,12 @@ button:hover { background: #8882; }
 input { font: inherit; color: inherit; background: transparent; border: 0; border-bottom: 1px solid #8886; outline: none; width: 100%; padding: 2px 0; }
 .song { font: 17px "Sitka Text", Georgia, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .by { opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 18px; }
-.controls { display: flex; gap: 8px; margin-top: 10px; justify-content: center; }
-.controls button { min-width: 60px; }
+.controls { display: flex; margin-top: 8px; justify-content: center; }
+.controls { gap: 16px; align-items: center; }
+.control { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; }
+.control svg { width: 17px; height: 17px; fill: currentColor; }
+.control.main { width: 36px; height: 36px; background: var(--accent); color: var(--accent-ink); }
+.control.main:hover { background: var(--accent); filter: brightness(1.1); }
 .now { display: flex; align-items: baseline; gap: 10px; }
 .now b { font: 34px "Sitka Display", Georgia, serif; font-weight: 400; }
 .days { display: flex; justify-content: space-between; margin-top: 10px; border-top: 1px solid #8884; padding-top: 8px; text-align: center; }
@@ -19,8 +29,8 @@ input { font: inherit; color: inherit; background: transparent; border: 0; borde
 .grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; gap: 1px; }
 .grid small { opacity: .55; }
 .grid button { border: 1px solid transparent; padding: 3px 0; }
-.grid button.today { border-color: #a4492c; color: #c05a39; font-weight: 700; }
-.grid button.has { text-decoration: underline; text-decoration-color: #a4492c; text-underline-offset: 3px; text-decoration-thickness: 2px; }
-.grid button.on { background: #a4492c; color: #fff; }
+.grid button.today { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.grid button.has { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 2px; }
+.grid button.on { background: var(--accent); color: #fff; }
 .note { margin-top: 8px; border-top: 1px solid #8884; padding-top: 6px; }
 .note label { display: block; font-size: 12px; opacity: .65; }

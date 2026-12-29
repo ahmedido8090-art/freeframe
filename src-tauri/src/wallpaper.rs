@@ -4,7 +4,7 @@
 use crate::config::{Config, Wallpaper};
 use crate::engine::Status;
 use crate::media::{self, Audio, Cpu, Playing};
-use crate::{cards, desktop, win};
+use crate::{bar, cards, desktop, win, switcher, accent, inject};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -115,6 +115,14 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, status: Arc<Mutex<Status>>
             if cards_at.elapsed() >= Duration::from_millis(700) {
                 cards_at = Instant::now();
                 cards::sync(&app, &cfg, game);
+                bar::sync(&app, &cfg, game);
+                switcher::sync(&app, &cfg, game);
+                let (on, color) = {
+                    let c = cfg.lock().unwrap();
+                    (c.windows_accent, c.wallpaper.colors[0].clone())
+                };
+                accent::sync(on, &color);
+                inject::set_game(game);
             }
             if !wall.enabled || game {
                 audio.listen(false);

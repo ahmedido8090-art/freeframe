@@ -92,3 +92,34 @@ select option, optgroup { background: var(--sheet); color: var(--ink); }
 .card.howto { width: 240px; margin: 0; cursor: pointer; }
 .howto:hover .screen { border-color: var(--ink); }
 .howto .demo { width: 100%; margin-bottom: 6px; }
+
+/* ---------- liquid glass: the window itself is see-through and Windows blurs behind it */
+:root[data-style="glass"] body { background: transparent; }
+:root[data-style="glass"] { --pane: 251 248 241; --rule: #00000022; }
+:root[data-style="glass"]:not([data-theme="dark"]) { --dim: #3f3931; }
+:root[data-style="glass"][data-theme="dark"] { --pane: 30 27 23; --rule: #ffffff24; }
+:root[data-style="glass"] aside, :root[data-style="glass"] main .card {
+  background: linear-gradient(160deg, rgb(var(--pane) / .62), rgb(var(--pane) / .38) 55%, rgb(var(--pane) / .54));
+  border: 1px solid #ffffff66; border-radius: 20px; box-shadow: inset 0 1px 0 #ffffffa0, inset 0 0 20px #ffffff24, 0 8px 28px #0003; }
+:root[data-style="glass"]:not([data-theme="dark"]) aside, :root[data-style="glass"]:not([data-theme="dark"]) main .card {
+  background: linear-gradient(160deg, rgb(var(--pane) / .80), rgb(var(--pane) / .62) 55%, rgb(var(--pane) / .74)); }
+:root[data-style="glass"] aside { margin: 10px 0 10px 10px; }
+:root[data-style="glass"] main .card { padding: 14px 20px 8px; margin-bottom: 18px; }
+:root[data-style="glass"] main .card.gesture, :root[data-style="glass"] main .card.howto { padding: 14px; }
+:root[data-style="glass"] main > div:first-child { background: rgb(var(--pane) / .62); border: 1px solid #ffffff55; border-radius: 20px; padding: 12px 20px; margin-bottom: 18px; max-width: 800px; }
+:root[data-style="glass"] main > div:first-child .lead { margin-bottom: 0; }
+:root[data-style="glass"] nav button.on { background: rgb(var(--pane) / .7); border-radius: 0 10px 10px 0; }
+:root[data-style="glass"] button, :root[data-style="glass"] select { border-radius: 999px; }
+:root[data-style="glass"] nav button { border-radius: 0; }
+
+/* ---------- first-run walkthrough */
+#welcome { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: #0007; }
+#welcome[hidden] { display: none; }
+#welcome section.card { width: 520px; max-height: 92vh; overflow: auto; background: var(--paper); padding: 20px 24px; margin: 0; }
+:root[data-style="glass"] #welcome section.card { background: rgb(var(--pane) / .96); }
+#welcome .choices { display: flex; gap: 8px; margin: 10px 0; }
+#welcome .stage { display: flex; justify-content: center; }
+#welcome .done { color: var(--accent); font-weight: 600; }
+#welcome .waiting { opacity: .7; }
+#welcome .steps { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+#welcome .steps button:first-child { margin-right: auto; }
