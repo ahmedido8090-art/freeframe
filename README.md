@@ -31,7 +31,8 @@ Shadertoy-style shaders and widgets are supported too.
 ### Wallpaper Engine (optional, needs to be owned on Steam)
 
 - Downloaded video and picture items are played by Freeframe. Scene and web items are
-  handed to Wallpaper Engine.
+  handed to Wallpaper Engine, which Freeframe starts if needed. Gestures move windows
+  instantly unless you turn that off.
 - Workshop search uses your own Steam Web API key (guide inside the app). It is stored
   only on your PC, encrypted with Windows DPAPI, never exported, and sent only to
   api.steampowered.com.
@@ -55,8 +56,10 @@ destroyed when closed. Presets: Battery saver, Balanced, Best looking.
 ## Install
 
 Download `Freeframe_x.y.z_x64-setup.exe` from the Releases page. The installer is not code
-signed, so Windows SmartScreen will warn: choose "More info", then "Run anyway". Freeframe
-tells you when a newer release exists; it never downloads or installs anything by itself.
+signed, so Windows SmartScreen will warn: choose "More info", then "Run anyway". When a newer
+release exists, Freeframe shows an install button. Pressing it downloads the installer from
+this repository, checks it against the SHA-256 GitHub publishes, and installs it. Nothing
+is downloaded without that press.
 
 ## Build
 

@@ -243,11 +243,17 @@ const PAGES = {
       input.onchange = () => { w.colors[i] = input.value; save(); render(); };
       return row(label, null, input);
     };
+    // on while either we or Wallpaper Engine is drawing
+    const live = {
+      get on() { return w.enabled || !!w.handed_off; },
+      set on(v) { w.enabled = v; w.handed_off = false; },
+    };
     return [
       header("Wallpaper", "Browse, preview and set. Everything below fine-tunes the one you chose."),
       switcher.element,
       card("Live wallpaper",
-        toggle(w, "enabled", "Show live wallpaper", "Unloaded completely while a game runs"),
+        toggle(live, "on", "Show live wallpaper",
+          w.handed_off ? "Playing through Wallpaper Engine. Turning this off stops it" : "Unloaded completely while a game runs", true),
         row("Special kinds", w.file && ["web", "shader"].includes(w.scene) ? w.file : "Web page or Shadertoy-style shader from your PC",
           own("web", "Web page"), own("shader", "Shader"))),
       schedules(),
@@ -437,7 +443,8 @@ const PAGES = {
       header("Swipes", "Hold the key, press the swipe button and flick in a direction. It acts as soon as you have moved far enough."),
       card("Swipe settings",
         select(g, "swipe_button", "Swipe button", { "": "Swipes off", middle: "Middle", side1: "Back side button", side2: "Forward side button" }, null, true),
-        slider(g, "swipe_distance", "Distance needed", 20, 250, " px")),
+        slider(g, "swipe_distance", "Distance needed", 20, 250, " px"),
+        toggle(g, "instant", "Instant gestures", "Windows jump into place with no animation")),
       ...swipes,
       header("Clicks", "A press without a swipe."),
       ...clicks,
@@ -533,7 +540,7 @@ const PAGES = {
       card("Updates",
         row("Version " + info[0], info[1] ? "Releases come from github.com/" + info[1] : "No update source is set up in this build",
           button("Check now", () => checkUpdate(true)), button("Releases page", () => invoke("open_release"))),
-        toggle(cfg, "check_updates", "Check when Freeframe opens", "Asks GitHub for the newest version number. Nothing is downloaded for you")),
+        toggle(cfg, "check_updates", "Check when Freeframe opens", "Asks GitHub for the newest version number. It installs only when you press the button")),
       card("Performance",
         select(cfg, "performance", "Resource use", { eco: "Eco: fewest wake-ups, no animation", balanced: "Balanced", smooth: "Smooth: fastest updates" })),
       card("App",
@@ -601,7 +608,13 @@ async function checkUpdate(asked) {
   try {
     const found = await invoke("check_update");
     if (found) {
-      const b = button("Get version " + found.version, () => invoke("open_release"), "primary update");
+      const label = "Install version " + found.version;
+      const b = button(label, async () => {
+        b.disabled = true;
+        b.textContent = "Downloading…";
+        try { await invoke("install_update"); b.textContent = "Installing…"; }
+        catch (e) { b.disabled = false; b.textContent = label; toast("Update failed: " + e); }
+      }, "primary update");
       document.querySelector(".status .update")?.remove();
       document.querySelector(".status").append(b);
     } else if (asked) toast("You have the newest version");

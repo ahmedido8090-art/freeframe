@@ -40,11 +40,24 @@ fn allow_wallpaper_file(handle: &AppHandle, c: &Config) {
     }
 }
 
+/// Only one of us draws: turning ours on, or switching the hand-off off, stops
+/// Wallpaper Engine. It is left alone if we never asked it for anything.
+fn settle_engine(was_handed_off: bool, c: &mut Config) {
+    if c.wallpaper.enabled {
+        c.wallpaper.handed_off = false;
+    }
+    if was_handed_off && !c.wallpaper.handed_off {
+        steam::stop_engine();
+    }
+}
+
 /// Changes settings from the Rust side and tells everyone.
 fn change(handle: &AppHandle, edit: impl FnOnce(&mut Config)) {
     let Some(app) = handle.try_state::<App>() else { return };
     let mut cur = app.cfg.lock().unwrap();
+    let handed_off = cur.wallpaper.handed_off;
     edit(&mut cur);
+    settle_engine(handed_off, &mut cur);
     let _ = config::save(&cur);
     app.engine.send(Command::Config(Box::new(cur.clone())));
     let _ = handle.emit_to("main", "config", cur.clone());
@@ -141,10 +154,6 @@ async fn apply_wallpaper(handle: AppHandle, item: library::Item) -> Result<(), S
             c.wallpaper.handed_off = true;
         });
         return Ok(());
-    }
-    // only stop what we started; the user may run Wallpaper Engine themselves
-    if handle.state::<App>().cfg.lock().unwrap().wallpaper.handed_off {
-        steam::stop_engine();
     }
     let (scene, file) = match item.source.as_str() {
         "builtin" if SCENES.contains(&item.id.as_str()) => (item.id.clone(), None),
@@ -246,6 +255,33 @@ async fn check_update() -> Result<Option<web::Update>, String> {
     web::check_update()
 }
 
+/// Installed by our installer, as opposed to run from a build folder.
+fn installed() -> bool {
+    std::env::current_exe().is_ok_and(|e| e.with_file_name("uninstall.exe").exists())
+}
+
+/// Downloads the newest installer, puts the desktop back, then lets the
+/// installer replace the program and start it again.
+#[tauri::command]
+async fn install_update(handle: AppHandle) -> Result<(), String> {
+    web::check_update()?.ok_or("you already have the newest version")?;
+    let installer = web::download_installer()?;
+    // off the async runtime: closing the wallpaper needs the event loop
+    std::thread::spawn(move || {
+        stop(&handle);
+        let mut setup = std::process::Command::new(installer);
+        setup.args(["/P", "/R"]);
+        if installed() {
+            setup.arg("/UPDATE");
+        }
+        match setup.spawn() {
+            Ok(_) => handle.exit(0),
+            Err(_) => handle.restart(),
+        }
+    });
+    Ok(())
+}
+
 #[tauri::command]
 fn open_release() {
     if !web::REPOSITORY.is_empty() {
@@ -312,6 +348,8 @@ fn get_config(app: State<App>) -> Config {
 fn set_config(handle: AppHandle, app: State<App>, config: Config) -> Result<(), String> {
     allow_wallpaper_file(&handle, &config);
     let mut cur = app.cfg.lock().unwrap();
+    let mut config = config;
+    settle_engine(cur.wallpaper.handed_off, &mut config);
     config::save(&config)?;
     *cur = config.clone();
     app.engine.send(Command::Config(Box::new(config)));
@@ -510,12 +548,17 @@ async fn add_files(handle: AppHandle) -> Option<Vec<library::Item>> {
 }
 
 fn quit(handle: &AppHandle) {
+    stop(handle);
+    handle.exit(0);
+}
+
+/// Removes the wallpaper and undoes changes to windows and the taskbar.
+fn stop(handle: &AppHandle) {
     let app = handle.state::<App>();
     if let Some(wall) = app.wall.get() {
         wall.stop();
     }
     app.engine.shutdown();
-    handle.exit(0);
 }
 
 pub fn run() {
@@ -526,6 +569,10 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|h, _, _| show(h)))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // after moving from a build folder or an update, start this copy with Windows
+            if installed() && get_autostart() {
+                let _ = set_autostart(true);
+            }
             let cfg = Arc::new(Mutex::new(config::load()));
             let handle = app.handle().clone();
             let shared = cfg.clone();
@@ -536,7 +583,13 @@ pub fn run() {
                     let _ = handle.emit("palette", ());
                 }
                 Event::ToggleAutoTile => change(&handle, |c| c.tiling.auto = !c.tiling.auto),
-                Event::ToggleWallpaper => change(&handle, |c| c.wallpaper.enabled = !c.wallpaper.enabled),
+                Event::ToggleWallpaper => change(&handle, |c| {
+                    if c.wallpaper.handed_off {
+                        c.wallpaper.handed_off = false;
+                    } else {
+                        c.wallpaper.enabled = !c.wallpaper.enabled;
+                    }
+                }),
                 Event::NextWallpaper => next_wallpaper(&handle),
                 Event::OpenPicker => open_picker_window(&handle),
                 Event::LooksOff => {
@@ -612,7 +665,7 @@ pub fn run() {
             take_palette, free_sites, open_site, open_workshop_page, workshop_subscribe, workshop_search, has_steam_key,
             save_steam_key, forget_steam_key, add_files,
             wallpaper_for, screens, taskbar_switches, set_taskbar_switch, windhawk_installed, get_cards, set_events,
-            now_playing, find_city, weather, check_update, open_release, app_info
+            now_playing, find_city, weather, check_update, open_release, app_info, install_update
         ])
         .build(tauri::generate_context!())
         .expect("Freeframe failed to start")

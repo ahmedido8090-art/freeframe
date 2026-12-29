@@ -352,6 +352,10 @@ struct State {
     hook: Option<MouseHook>,
     /// the held button's swipe already acted, so releasing it does nothing more
     swiped: bool,
+    /// set while a gesture's action runs, to skip every animation
+    instant: bool,
+    /// windows whose transitions are off for a moment
+    still: Vec<(isize, Instant)>,
     hotkeys: Vec<String>,
     manual_pause: bool,
     game_pause: Option<String>,
@@ -438,6 +442,8 @@ impl State {
             procs_at: now,
             hook: None,
             swiped: false,
+            instant: false,
+            still: vec![],
             hotkeys: vec![],
             manual_pause: false,
             game_pause: None,
@@ -509,6 +515,7 @@ impl State {
         }
         self.release_input();
         self.finish_fades();
+        self.release_still(true);
         self.looks.restore_all();
         desktop::show_icons(true);
         taskbar::restore();
@@ -534,7 +541,7 @@ impl State {
             WM_WHEEL => self.wheel(m.wParam.0 as isize, m.lParam.0),
             WM_DOUBLE => {
                 let a = self.cfg.gestures.double_click.clone();
-                self.action_on(&a, m.wParam.0 as isize);
+                self.gesture(&a, m.wParam.0 as isize);
             }
             _ => {}
         }
@@ -819,6 +826,7 @@ impl State {
             taskbar::apply(&self.cfg.taskbar);
         }
         self.fade();
+        self.release_still(false);
         if self.paused() {
             return;
         }
@@ -928,6 +936,7 @@ impl State {
     }
 
     fn move_visible(&mut self, id: isize, visible: Rect) {
+        self.hold_still(id);
         let h = win::hwnd(id);
         if win::maximized(h) || win::minimized(h) {
             win::unmaximize(h);
@@ -935,7 +944,7 @@ impl State {
         }
         let to = win::outer_for_visible(h, visible);
         let m = &self.cfg.movement;
-        if m.animate && self.cfg.performance != "eco" {
+        if m.animate && !self.instant && self.cfg.performance != "eco" {
             self.anims.insert(id, Animation { from: win::window_rect(h), to, start: Instant::now(), ms: m.animation_ms });
         } else {
             win::set_rect(h, to);
@@ -1111,6 +1120,31 @@ impl State {
         self.apply_looks();
     }
 
+    fn gesture(&mut self, action: &str, id: isize) {
+        self.instant = self.cfg.gestures.instant;
+        self.action_on(action, id);
+        self.instant = false;
+    }
+
+    /// Call before showing or moving a window, so Windows does not animate it.
+    fn hold_still(&mut self, id: isize) {
+        if self.instant {
+            win::set_transitions(win::hwnd(id), false);
+            self.still.push((id, Instant::now()));
+        }
+    }
+
+    /// Gives transitions back once the change has long happened.
+    fn release_still(&mut self, all: bool) {
+        self.still.retain(|&(id, since)| {
+            let keep = !all && since.elapsed() < Duration::from_millis(500);
+            if !keep {
+                win::set_transitions(win::hwnd(id), true);
+            }
+            keep
+        });
+    }
+
     /// Acts as soon as a held button has travelled far enough, without waiting
     /// for the release.
     fn swipe(&mut self, id: isize, button: u8, dx: i32, dy: i32) {
@@ -1127,7 +1161,7 @@ impl State {
         }
         .clone();
         self.swiped = true;
-        self.action_on(&action, id);
+        self.gesture(&action, id);
     }
 
     /// Released without having swiped: it was a click.
@@ -1137,7 +1171,7 @@ impl State {
         }
         let g = &self.cfg.gestures;
         let action = [&self.cfg.movement.middle_click, &g.side1, &g.side2][button as usize - 3].clone();
-        self.action_on(&action, id);
+        self.gesture(&action, id);
     }
 
     fn detect_shake(&mut self, id: isize, x: i32, now: Instant) {
@@ -1156,7 +1190,7 @@ impl State {
         if turns.len() >= 4 && !*fired {
             *fired = true;
             let a = self.cfg.gestures.shake.clone();
-            self.action_on(&a, id);
+            self.gesture(&a, id);
         }
     }
 
@@ -1297,6 +1331,7 @@ impl State {
         }
         if a == "minimize_all" {
             for i in self.targets() {
+                self.hold_still(i);
                 win::minimize(win::hwnd(i));
             }
             return;
@@ -1323,8 +1358,14 @@ impl State {
         match a {
             "snap_left" => self.move_visible(id, halves[0]),
             "snap_right" => self.move_visible(id, halves[1]),
-            "maximize" => win::toggle_maximize(h),
-            "minimize" => win::minimize(h),
+            "maximize" => {
+                self.hold_still(id);
+                win::toggle_maximize(h)
+            }
+            "minimize" => {
+                self.hold_still(id);
+                win::minimize(h)
+            }
             "close" => {
                 if self.cfg.animations.close && self.start_fade(id, self.cfg.animations.duration_ms, true) {
                 } else {

@@ -1,8 +1,10 @@
-//! The two small online lookups: weather (Open-Meteo, no account) and whether a
-//! newer release exists on GitHub. Nothing is downloaded or run.
+//! Weather (Open-Meteo, no account) and updates from this project's GitHub
+//! releases. An installer is only downloaded when the user asks for it.
 
 use crate::library::agent;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
 
 /// "owner/name" of the GitHub repository releases are published to.
 pub const REPOSITORY: &str = "ahmedido8090-art/freeframe";
@@ -67,13 +69,46 @@ pub struct Update {
     pub url: String,
 }
 
-/// The release page of a newer version, if there is one.
-pub fn check_update() -> Result<Option<Update>, String> {
+fn latest_release() -> Result<serde_json::Value, String> {
     if REPOSITORY.is_empty() {
         return Err("No update source is set up in this build.".into());
     }
-    let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
-    let v = get_json(agent().get(&url))?;
+    get_json(agent().get(&format!("https://api.github.com/repos/{REPOSITORY}/releases/latest")))
+}
+
+/// The installer in a release: where it is and what its SHA-256 must be. Only
+/// files from this repository's releases, with a published hash, qualify.
+fn installer_of(release: &serde_json::Value) -> Option<(String, String)> {
+    let ours = format!("https://github.com/{REPOSITORY}/releases/download/");
+    release["assets"].as_array()?.iter().find_map(|a| {
+        let url = a["browser_download_url"].as_str()?;
+        let hash = a["digest"].as_str()?.strip_prefix("sha256:")?;
+        (url.starts_with(&ours) && url.ends_with("-setup.exe")).then(|| (url.to_string(), hash.to_ascii_lowercase()))
+    })
+}
+
+fn matches_hash(data: &[u8], expected: &str) -> bool {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>() == expected
+}
+
+/// Downloads the newest installer and returns it only if it arrived intact.
+pub fn download_installer() -> Result<PathBuf, String> {
+    let (url, hash) = installer_of(&latest_release()?).ok_or("that release has no installer to download")?;
+    let mut response = agent().get(&url).call().map_err(|e| e.to_string())?;
+    let data = response.body_mut().with_config().limit(100 << 20).read_to_vec().map_err(|e| e.to_string())?;
+    if !matches_hash(&data, &hash) {
+        return Err("the download does not match the published file, so it was not run".into());
+    }
+    let folder = std::env::temp_dir().join("Freeframe-update");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join("Freeframe-setup.exe");
+    std::fs::write(&path, data).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// A newer version, if there is one.
+pub fn check_update() -> Result<Option<Update>, String> {
+    let v = latest_release()?;
     let tag = v["tag_name"].as_str().ok_or("no release published yet")?;
     Ok(newer(tag, env!("CARGO_PKG_VERSION")).then(|| Update {
         version: tag.to_string(),
@@ -83,6 +118,26 @@ pub fn check_update() -> Result<Option<Update>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_takes_a_hashed_installer_from_our_releases() {
+        let asset = |url: &str, digest: &str| serde_json::json!({ "assets": [{ "browser_download_url": url, "digest": digest }] });
+        let ours = format!("https://github.com/{}/releases/download/v9/Freeframe_9_x64-setup.exe", super::REPOSITORY);
+        assert!(super::installer_of(&asset(&ours, "sha256:AB")).is_some_and(|a| a.1 == "ab"));
+        assert!(super::installer_of(&asset(&ours, "")).is_none());
+        assert!(super::installer_of(&asset("https://example.com/x-setup.exe", "sha256:ab")).is_none());
+        assert!(super::matches_hash(b"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        assert!(!super::matches_hash(b"abd", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    }
+
+    /// Needs the network: downloads and verifies the real installer, without running it.
+    #[test]
+    #[ignore]
+    fn downloads_the_published_installer() {
+        let path = super::download_installer().unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > 1_000_000);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn compares_versions() {
         assert!(super::newer("v0.10.0", "0.9.1"));

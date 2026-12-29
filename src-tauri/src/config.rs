@@ -170,11 +170,14 @@ pub struct Gestures {
     pub side1: String,
     pub side2: String,
     pub shake: String,
+    /// no glide and no Windows transition for what a gesture does
+    pub instant: bool,
 }
 
 impl Default for Gestures {
     fn default() -> Self {
         Gestures {
+            instant: true,
             wheel: "opacity".into(),
             double_click: "maximize".into(),
             swipe_button: "middle".into(),

@@ -293,6 +293,7 @@ function createSwitcher({ full = false } = {}) {
   }
 
   async function setAsWallpaper(item) {
+    if (item.kind === "engine") say("Handing this to Wallpaper Engine…");
     await invoke("apply_wallpaper", { item: { ...item, colors: item.kind === "scene" ? [] : palettes.get(item.id) || arrange(item.colors) } });
     wall = await invoke("get_wallpaper");
     say(item.kind === "engine" ? "Sent to Wallpaper Engine." : "Set as your wallpaper.");

@@ -281,3 +281,11 @@ pub fn is_fullscreen(h: HWND) -> bool {
     let r = window_rect(h);
     r.x <= full.x && r.y <= full.y && r.right() >= full.right() && r.bottom() >= full.bottom()
 }
+
+/// Switches Windows' own minimize and maximize animation for one window.
+pub fn set_transitions(h: HWND, on: bool) {
+    let off = windows::core::BOOL::from(!on);
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as *const _, 4);
+    }
+}

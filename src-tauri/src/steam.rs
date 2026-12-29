@@ -132,18 +132,82 @@ fn engine_exe() -> Option<PathBuf> {
     Some(engine_dll()?.parent()?.parent()?.join("wallpaper64.exe")).filter(|p| p.exists())
 }
 
-/// Has Wallpaper Engine show a scene or web item, using its command line.
+/// Whether Wallpaper Engine has a window on the desktop, which is the only sure
+/// sign that a request to show something worked.
+pub fn engine_drawing() -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, EnumWindows, IsWindowVisible};
+
+    unsafe extern "system" fn child(h: HWND, found: LPARAM) -> BOOL {
+        let (names, hit) = unsafe { &mut *(found.0 as *mut (std::collections::HashMap<u32, String>, bool)) };
+        let ours = names.get(&crate::win::pid(h)).is_some_and(|n| {
+            let n = n.to_ascii_lowercase();
+            n.starts_with("wallpaper") || n.starts_with("webwallpaper")
+        });
+        *hit |= ours && unsafe { IsWindowVisible(h) }.as_bool();
+        (!*hit).into()
+    }
+    // wallpapers live inside the desktop: under Progman or one of the WorkerW windows
+    unsafe extern "system" fn top(h: HWND, found: LPARAM) -> BOOL {
+        if matches!(crate::win::class_name(h).as_str(), "Progman" | "WorkerW") {
+            let _ = unsafe { EnumChildWindows(Some(h), Some(child), found) };
+        }
+        true.into()
+    }
+    let mut found = (crate::win::processes(), false);
+    let _ = unsafe { EnumWindows(Some(top), LPARAM(&mut found as *mut _ as isize)) };
+    found.1
+}
+
+fn tray_running() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    unsafe { FindWindowW(windows::core::w!("WPETrayWindow"), None) }.is_ok()
+}
+
+fn wait_for(seconds: u64, ready: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while !ready() {
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    true
+}
+
+/// Has Wallpaper Engine show a scene or web item, using its command line, and
+/// starts it first when it is not running. Blocks until it is drawing.
 pub fn show_in_engine(project: &std::path::Path) -> Result<(), String> {
     if !library::is_project(project) {
         return Err("Not a Workshop item.".into());
     }
     let exe = engine_exe().ok_or("Wallpaper Engine is not installed.")?;
-    std::process::Command::new(exe)
-        .args(["-control", "openWallpaper", "-file"])
-        .arg(project)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let pause = |s| std::thread::sleep(std::time::Duration::from_secs(s));
+    let send = || -> Result<(), String> {
+        let run = |args: &[&std::ffi::OsStr]| std::process::Command::new(&exe).args(args).spawn().map_err(|e| e.to_string());
+        run(&["-control".as_ref(), "openWallpaper".as_ref(), "-file".as_ref(), project.as_os_str()])?;
+        // in case it was stopped or paused
+        run(&["-control".as_ref(), "play".as_ref()])?;
+        Ok(())
+    };
+    if !tray_running() {
+        std::process::Command::new(&exe).spawn().map_err(|e| e.to_string())?;
+        wait_for(20, tray_running);
+        pause(2);
+    }
+    send()?;
+    if wait_for(6, engine_drawing) {
+        return Ok(());
+    }
+    // running but not drawing, as in its safe mode: start it the way Steam does
+    crate::keys::open("steam://rungameid/431960");
+    pause(6);
+    send()?;
+    if wait_for(12, engine_drawing) {
+        return Ok(());
+    }
+    Err("Wallpaper Engine did not start drawing. Open it from Steam, then pick the wallpaper again.".into())
 }
 
 /// Stops Wallpaper Engine drawing, if it is running, so ours can be seen.
