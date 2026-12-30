@@ -3,6 +3,7 @@
 use crate::config::{self, Config, Layout, SavedWindow};
 use crate::geometry::{self, Rect};
 use crate::looks::{colorref, Looks};
+use crate::ribbon::{self, Ribbon};
 use crate::{desktop, glass, guard, keys, pip, sound, switcher, taskbar, win};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -51,6 +52,10 @@ pub enum Event {
     ToggleWallpaper,
     NextWallpaper,
     OpenPicker,
+    ToggleScroll,
+    TogglePanel,
+    ToggleDashboard,
+    ToggleLyrics,
     /// a gesture was used, so the walkthrough can tick it off
     Did(String),
 }
@@ -376,6 +381,7 @@ struct State {
     tile_order: Vec<isize>,
     tiled: Vec<(isize, isize)>,
     tile_at: Instant,
+    ribbon: Ribbon,
     /// shake detection: last x, direction, reversal times
     shake: (i32, i32, VecDeque<Instant>, bool),
     /// windows already seen, so only new ones get an opening animation
@@ -414,6 +420,10 @@ fn parse_keys(s: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "space" => key = Some(VK_SPACE.0 as u32),
             "enter" => key = Some(VK_RETURN.0 as u32),
             "tab" => key = Some(VK_TAB.0 as u32),
+            "pageup" => key = Some(VK_PRIOR.0 as u32),
+            "pagedown" => key = Some(VK_NEXT.0 as u32),
+            "home" => key = Some(VK_HOME.0 as u32),
+            "end" => key = Some(VK_END.0 as u32),
             k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
                 key = Some(k.as_bytes()[0].to_ascii_uppercase() as u32)
             }
@@ -462,6 +472,7 @@ impl State {
             tile_order: vec![],
             tiled: vec![],
             tile_at: now,
+            ribbon: Ribbon::default(),
             shake: (0, 0, VecDeque::new(), false),
             known: win::app_windows().into_iter().map(win::id).collect(),
             fades: HashMap::new(),
@@ -477,6 +488,7 @@ impl State {
     fn run(mut self) {
         ENGINE_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
         Looks::recover();
+        ribbon::recover();
         self.procs = win::processes();
         self.game_pause = self.pause_reason();
         desktop::show_icons(!self.cfg.hide_icons);
@@ -519,6 +531,7 @@ impl State {
         switcher::keyboard(false);
         self.finish_fades();
         self.release_still(true);
+        self.ribbon.unpark_all();
         self.looks.restore_all();
         desktop::show_icons(true);
         taskbar::restore();
@@ -562,6 +575,9 @@ impl State {
                 self.cfg = *cfg;
                 self.wheel_opacity.clear();
                 self.tiled.clear();
+                if !self.scrolling() {
+                    self.ribbon.unpark_all();
+                }
                 taskbar::apply(&self.cfg.taskbar, self.glass());
                 desktop::show_icons(!self.cfg.hide_icons);
                 self.release_input();
@@ -577,6 +593,11 @@ impl State {
             }
             Command::SetPaused(p) => {
                 self.manual_pause = p;
+                if p {
+                    self.anims.clear();
+                    self.ribbon.unpark_all();
+                }
+                self.tiled.clear();
                 self.sync_input();
             }
             Command::SaveLayout(name) => {
@@ -765,6 +786,10 @@ impl State {
             EVENT_SYSTEM_FOREGROUND => {
                 self.check_guard();
                 self.apply_looks();
+                // switching to a parked window scrolls to it
+                if self.scrolling() && !self.paused() {
+                    self.auto_tile(false);
+                }
             }
             EVENT_OBJECT_SHOW => {
                 if win::is_app_window(win::hwnd(id)) {
@@ -1061,6 +1086,10 @@ impl State {
         if d.kind == Kind::Move && self.cfg.tiling.auto && dx.abs() + dy.abs() >= 3 {
             return self.drop_tiled(d.window, d.now.0, d.now.1);
         }
+        if matches!(d.kind, Kind::Resize { .. }) && self.scrolling() {
+            self.keep_width(d.window);
+            return self.auto_tile(true);
+        }
         if d.kind != Kind::Move || dx.abs() + dy.abs() < 3 {
             if d.kind == Kind::Move {
                 win::activate(h);
@@ -1072,6 +1101,7 @@ impl State {
         if m.edge_snap {
             if let Some(zone) = geometry::edge_zone(d.now.0, d.now.1, area, m.gap) {
                 self.move_visible(d.window, zone);
+                (self.emit)(Event::Did("snap".into()));
                 self.chime("snap");
                 return;
             }
@@ -1237,16 +1267,134 @@ impl State {
         let exe = self.exe(id);
         !win::minimized(h)
             && !win::maximized(h)
+            && !win::is_fullscreen(h)
             && win::style(h) & WS_THICKFRAME.0 != 0
             && win::ex_style(h) & WS_EX_TOPMOST.0 == 0
             && unsafe { GetWindow(h, GW_OWNER) }.map_or(true, |o| o.0.is_null())
             && !self.cfg.rules.iter().any(|r| r.float && r.exe.eq_ignore_ascii_case(&exe))
     }
 
+    fn scrolling(&self) -> bool {
+        self.cfg.tiling.auto && self.cfg.tiling.kind == "scroll"
+    }
+
+    /// The user resized a column: remember how wide they made it.
+    fn keep_width(&mut self, id: isize) {
+        let h = win::hwnd(id);
+        let (area, _) = win::work_area(win::monitor_of(h));
+        let gap = self.cfg.movement.gap;
+        let w = win::visible_rect(h).w;
+        let pct = ((w + gap) * 100 + (area.w - gap) / 2) / (area.w - gap).max(1);
+        self.ribbon.widths.insert(id, pct.clamp(25, 100) as u8);
+    }
+
+    /// Lays out each monitor's row of columns around its focused window.
+    fn arrange_ribbon(&mut self, force: bool, focus: Option<isize>) {
+        let now: Vec<isize> = self.targets().into_iter().filter(|&i| self.can_tile(i)).collect();
+        let fg = focus.unwrap_or_else(|| win::id(win::foreground()));
+        self.tile_order.retain(|i| now.contains(i));
+        for &i in now.iter().rev() {
+            if !self.tile_order.contains(&i) {
+                // a new window opens to the right of the one in use
+                let after = self.ribbon.focus.values().filter_map(|f| self.tile_order.iter().position(|o| o == f)).max();
+                self.tile_order.insert(after.map_or(self.tile_order.len(), |p| p + 1), i);
+            }
+        }
+        let monitors = win::monitors();
+        for &id in &self.tile_order {
+            let known = self.ribbon.home.get(&id).is_some_and(|h| monitors.iter().any(|m| m.0 as isize == *h));
+            if !known || !self.ribbon.is_parked(id) {
+                self.ribbon.home.insert(id, win::monitor_of(win::hwnd(id)).0 as isize);
+            }
+        }
+        let mut sig: Vec<(isize, isize)> = self.tile_order.iter().map(|&i| (i, self.ribbon.home[&i])).collect();
+        sig.sort_unstable();
+        if now.contains(&fg) {
+            sig.push((fg, -1));
+        }
+        if !force && sig == self.tiled {
+            return;
+        }
+        let gap = self.cfg.movement.gap;
+        for &m in &monitors {
+            let key = m.0 as isize;
+            let list: Vec<isize> = self.tile_order.iter().copied().filter(|i| self.ribbon.home[i] == key).collect();
+            if list.is_empty() {
+                continue;
+            }
+            if list.contains(&fg) {
+                self.ribbon.focus.insert(key, fg);
+            }
+            let at = self.ribbon.focus.get(&key).and_then(|f| list.iter().position(|i| i == f)).unwrap_or(0);
+            let default = self.cfg.tiling.column_width.clamp(25, 100);
+            let widths: Vec<u8> = list.iter().map(|i| self.ribbon.widths.get(i).copied().unwrap_or(default)).collect();
+            let (area, full) = win::work_area(m);
+            let (rects, offset) = geometry::ribbon(&widths, at, area, gap, self.ribbon.offsets.get(&key).copied().unwrap_or(0));
+            self.ribbon.offsets.insert(key, offset);
+            for (&id, r) in list.iter().zip(rects) {
+                let seen = r.x < full.right() && r.right() > full.x;
+                // never let a column spill onto the next monitor
+                let spills = monitors.iter().filter(|&&o| o != m).any(|&o| {
+                    let other = win::work_area(o).1;
+                    r.x < other.right() && r.right() > other.x && r.y < other.bottom() && r.bottom() > other.y
+                });
+                if !seen || spills {
+                    self.anims.remove(&id);
+                    self.hold_still(id);
+                    self.ribbon.park(id, win::outer_for_visible(win::hwnd(id), r));
+                } else if self.ribbon.is_parked(id) {
+                    // jump in: gliding from the parking spot would cross every screen
+                    self.anims.remove(&id);
+                    self.hold_still(id);
+                    win::set_rect(win::hwnd(id), win::outer_for_visible(win::hwnd(id), r));
+                    self.ribbon.shown(id);
+                } else {
+                    self.move_visible(id, r);
+                }
+            }
+        }
+        self.tiled = sig;
+    }
+
+    /// Focus, reorder or resize columns. False if `a` is not one of those.
+    fn column_action(&mut self, a: &str, id: isize) -> bool {
+        let step: isize = match a {
+            "focus_left" | "swap_left" => -1,
+            "focus_right" | "swap_right" => 1,
+            "column_width" => 0,
+            _ => return false,
+        };
+        let Some(&home) = self.ribbon.home.get(&id) else { return false };
+        let row: Vec<isize> =
+            self.tile_order.iter().copied().filter(|i| self.ribbon.home.get(i) == Some(&home)).collect();
+        let Some(at) = row.iter().position(|&i| i == id) else { return false };
+        if a == "column_width" {
+            let now = self.ribbon.widths.get(&id).copied().unwrap_or(self.cfg.tiling.column_width);
+            self.ribbon.widths.insert(id, ribbon::next_step(now));
+            self.arrange_ribbon(true, Some(id));
+            return true;
+        }
+        let Some(&other) = row.get((at as isize + step).max(0) as usize).filter(|&&o| o != id) else { return true };
+        if a.starts_with("focus") {
+            self.arrange_ribbon(true, Some(other));
+            win::activate(win::hwnd(other));
+        } else {
+            let of = |x| self.tile_order.iter().position(|&o| o == x);
+            if let (Some(a), Some(b)) = (of(id), of(other)) {
+                self.tile_order.swap(a, b);
+                self.arrange_ribbon(true, Some(id));
+            }
+        }
+        true
+    }
+
     fn auto_tile(&mut self, force: bool) {
         let dragging = HOOK.lock().unwrap().as_ref().is_some_and(|s| s.drag.is_some());
         if dragging || self.move_start.is_some() || down(VK_LBUTTON) {
             return;
+        }
+        if self.scrolling() {
+            return self.arrange_ribbon(force, None);
         }
         let now: Vec<isize> = self.targets().into_iter().filter(|&i| self.can_tile(i)).collect();
         self.tile_order.retain(|i| now.contains(i));
@@ -1279,6 +1427,9 @@ impl State {
         });
         if let (Some(a), Some(b)) = (self.tile_order.iter().position(|&o| o == id), under) {
             self.tile_order.swap(a, b);
+        }
+        if self.scrolling() {
+            self.keep_width(id);
         }
         self.auto_tile(true);
     }
@@ -1328,6 +1479,9 @@ impl State {
             "wallpaper_toggle" => return (self.emit)(Event::ToggleWallpaper),
             "wallpaper_next" => return (self.emit)(Event::NextWallpaper),
             "wallpaper_picker" => return (self.emit)(Event::OpenPicker),
+            "control_panel" => return (self.emit)(Event::TogglePanel),
+            "dashboard" => return (self.emit)(Event::ToggleDashboard),
+            "lyrics" => return (self.emit)(Event::ToggleLyrics),
             "switcher" if !self.paused() => return switcher::open_sticky(),
             "" => return,
             _ => {}
@@ -1346,6 +1500,12 @@ impl State {
         }
         if a == "auto_tile" {
             return (self.emit)(Event::ToggleAutoTile);
+        }
+        if a == "scroll_tiling" {
+            return (self.emit)(Event::ToggleScroll);
+        }
+        if self.scrolling() && self.column_action(a, id) {
+            return;
         }
         if let Some(name) = a.strip_prefix("layout:") {
             return self.apply_layout(name);

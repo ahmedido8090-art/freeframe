@@ -39,7 +39,11 @@ static APPLIED: LazyLock<Mutex<HashMap<isize, (bool, bool)>>> = LazyLock::new(De
 
 /// Glass costs graphics power, so on battery everything is drawn plain.
 pub fn style(cfg: &Config) -> &'static str {
-    if cfg.app_style == "glass" && !media::on_battery() { "glass" } else { "paper" }
+    match cfg.app_style.as_str() {
+        "glass" if !media::on_battery() => "glass",
+        "paper" => "paper",
+        _ => "lavender",
+    }
 }
 
 pub fn dark(cfg: &Config) -> bool {

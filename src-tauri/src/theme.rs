@@ -70,7 +70,7 @@ impl Theme {
         c.look.opacity = c.look.opacity.map(|a| a.max(100));
         c.look.inactive_opacity = c.look.inactive_opacity.map(|a| a.max(100));
         c.look.topmost = false;
-        if matches!(self.app_style.as_str(), "paper" | "glass") {
+        if matches!(self.app_style.as_str(), "lavender" | "paper" | "glass") {
             c.app_style = self.app_style;
         }
         if matches!(self.app_theme.as_str(), "auto" | "light" | "dark") {
@@ -84,7 +84,9 @@ impl Theme {
         c.animations = self.animations;
         c.animations.duration_ms = c.animations.duration_ms.clamp(80, 600);
         c.taskbar.opacity = self.taskbar_opacity.clamp(20, 100);
+        let lyrics = c.top_bar.lyrics;
         c.top_bar = self.top_bar;
+        c.top_bar.lyrics = lyrics;
         c.top_bar.height = c.top_bar.height.clamp(24, 64);
         c.top_bar.opacity = c.top_bar.opacity.clamp(30, 100);
         c.cards = self.cards;

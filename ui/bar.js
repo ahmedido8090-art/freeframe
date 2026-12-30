@@ -17,7 +17,7 @@ new ResizeObserver(() => {
 
 // only what actually changed is redrawn, so buttons stay put under the pointer
 function show(line, drawer) {
-  const parts = [make("div", { className: "line" }, ...line), drawer ? make("div", { className: "drawer" }, ...drawer) : null];
+  const parts = [make("div", { className: "line" }, ...line), drawer ? make("div", { className: "drawer" }, ...drawer.filter(Boolean)) : null];
   island.classList.toggle("open", !!drawer);
   parts.forEach((next, i) => {
     const old = island.children[i];
@@ -28,6 +28,21 @@ function show(line, drawer) {
 }
 
 // ---------- middle: the pill
+let song = null, songAt = 0;
+/** The line being sung and the ones around it, or nothing to show. */
+function sung() {
+  if (!state.lyrics || !song?.lines.length) return null;
+  const at = song.position + (song.playing ? Date.now() - songAt : 0);
+  const next = song.lines.findIndex((l) => l[0] > at);
+  const i = (next < 0 ? song.lines.length : next) - 1;
+  return [-1, 0, 1].map((d) => song.lines[i + d]?.[1] || (d ? "" : "♪"));
+}
+async function follow() {
+  if (state.lyrics) {
+    try { song = await invoke("lyrics"); songAt = Date.now(); } catch { song = null; }
+  } else song = null;
+  setTimeout(follow, state.height ? 2000 : 200);
+}
 let lastVolume = null, volumeUntil = 0;
 const timerEnd = () => Number(localStorage.getItem("timer") || 0);
 function setTimer(minutes) {
@@ -42,14 +57,21 @@ function mid() {
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
   const meter = () => make("div", { className: "meter" }, make("div", { style: `width:${level}%` }));
   const p = state.playing;
+  const words = sung();
+  const title = p?.title ? p.title + (p.artist ? " · " + p.artist : "") : "Nothing playing";
+  island.classList.toggle("lyrics", !!state.lyrics);
   let line;
   if (Date.now() < volumeUntil) line = [make("span", { textContent: "Volume" }), meter(), make("span", { className: "dim", textContent: level + "%" })];
   else if (timerEnd() && left_ <= 0) line = [make("span", { className: "song", textContent: "Time is up" }), press("OK", () => setTimer(0))];
   else line = [
-    make("span", { className: "song" + (p?.title ? "" : " dim"), textContent: p?.title ? p.title + (p.artist ? " · " + p.artist : "") : "Nothing playing" }),
+    words ? make("span", { className: "song lyric", textContent: words[1], title })
+      : make("span", { className: "song" + (p?.title ? "" : " dim"), textContent: title }),
     left_ > 0 && make("span", { className: "clock", textContent: clock(left_) }),
   ];
   show(line, open && [
+    words && make("div", { className: "words" }, make("small", { textContent: title }),
+      make("p", { textContent: words[0] }), make("p", { className: "now", textContent: words[1] }), make("p", { textContent: words[2] })),
+    state.lyrics && !words && p?.title && song && make("small", { className: "dim", textContent: "No timed lyrics for this song" }),
     make("div", { className: "row transport" },
       control("previous", "Previous", () => action("media_prev")),
       control(p?.playing ? "pause" : "play", p?.playing ? "Pause" : "Play", () => action("media_play"), "main"),
@@ -113,3 +135,7 @@ async function update() {
   setTimeout(update, part === "right" ? 1500 : 800);
 }
 update();
+if (part === "mid") {
+  follow();
+  setInterval(() => state.lyrics && mid(), 250);
+}

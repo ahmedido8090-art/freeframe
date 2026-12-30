@@ -5,6 +5,8 @@ pub mod config;
 pub mod desktop;
 pub mod keys;
 pub mod library;
+pub mod overlay;
+pub mod ribbon;
 pub mod media;
 pub mod pip;
 pub mod sound;
@@ -34,7 +36,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
-struct App {
+pub(crate) struct App {
     cfg: Arc<Mutex<Config>>,
     engine: Engine,
     wall: std::sync::OnceLock<wallpaper::Handle>,
@@ -95,7 +97,8 @@ fn open_picker_window(handle: &AppHandle) {
     // windows must not be built from inside a synchronous handler
     std::thread::spawn(move || {
         if let Some(w) = handle.get_webview_window("picker") {
-            let _ = w.set_focus();
+            // the same shortcut closes it again
+            let _ = if w.is_focused().unwrap_or(false) { w.destroy() } else { w.set_focus() };
             return;
         }
         let built = tauri::WebviewWindowBuilder::new(&handle, "picker", tauri::WebviewUrl::App("picker.html".into()))
@@ -390,6 +393,7 @@ fn app_info() -> (&'static str, &'static str) {
 /// Undoes everything left on the desktop; also used by the uninstaller.
 pub fn restore_everything() {
     looks::Looks::recover();
+    ribbon::recover();
     taskbar::restore();
     desktop::show_icons(true);
     accent::restore();
@@ -683,6 +687,20 @@ pub fn run() {
                 }),
                 Event::NextWallpaper => next_wallpaper(&handle),
                 Event::OpenPicker => open_picker_window(&handle),
+                Event::TogglePanel => overlay::toggle(&handle, "panel"),
+                Event::ToggleDashboard => overlay::toggle(&handle, "dash"),
+                Event::ToggleLyrics => change(&handle, |c| {
+                    // lyrics live in the top bar, so switching them on shows it
+                    c.top_bar.lyrics = !(c.top_bar.on && c.top_bar.lyrics);
+                    c.top_bar.on |= c.top_bar.lyrics;
+                }),
+                Event::ToggleScroll => change(&handle, |c| {
+                    let on = !(c.tiling.auto && c.tiling.kind == "scroll");
+                    c.tiling.auto = on;
+                    if on {
+                        c.tiling.kind = "scroll".into();
+                    }
+                }),
                 Event::Did(what) => {
                     let _ = handle.emit("did", what);
                 }
@@ -757,7 +775,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config, set_config, default_config, status, set_paused, restore_all, run_action, save_layout, open_apps,
             get_autostart, set_autostart, run_action_quiet, get_wallpaper, pick_file, export_settings, import_settings,
-            open_picker, close_picker, library, pick_folder, wallhaven_search, apply_wallpaper, set_favourites,
+            open_picker, close_picker, overlay::close_overlay, overlay::panel_state, overlay::set_volume, overlay::power, overlay::open_settings, overlay::lyrics, library, pick_folder, wallhaven_search, apply_wallpaper, set_favourites,
             take_palette, free_sites, open_site, open_workshop_page, workshop_subscribe, workshop_search, has_steam_key,
             save_steam_key, forget_steam_key, add_files,
             wallpaper_for, screens, taskbar_switches, set_taskbar_switch, get_cards, set_events,

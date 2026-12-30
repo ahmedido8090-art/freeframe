@@ -164,6 +164,47 @@ pub fn volume() -> Option<(u32, bool)> {
     }
 }
 
+pub fn set_volume(percent: u32) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let level = || -> windows::core::Result<()> {
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+            volume.SetMasterVolumeLevelScalar(percent.min(100) as f32 / 100.0, std::ptr::null())
+        };
+        let _ = level();
+    }
+}
+
+/// Where the current song is and how long it lasts, in milliseconds.
+pub fn position() -> Option<(u64, u64)> {
+    let session = Sessions::RequestAsync().ok()?.get().ok()?.GetCurrentSession().ok()?;
+    let t = session.GetTimelineProperties().ok()?;
+    let mut at = t.Position().ok()?.Duration;
+    let playing = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?
+        == windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    if playing {
+        // apps report the position now and then; add the time since (in 100 ns units)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() / 100;
+        let since = now as i64 + 116_444_736_000_000_000 - t.LastUpdatedTime().ok()?.UniversalTime;
+        if (0..36_000_000_000).contains(&since) {
+            at += since;
+        }
+    }
+    Some((at.max(0) as u64 / 10_000, t.EndTime().ok()?.Duration.max(0) as u64 / 10_000))
+}
+
+/// Percent used and free gigabytes of the system drive.
+pub fn disk() -> Option<(u32, u64)> {
+    let (mut free, mut total) = (0u64, 0u64);
+    unsafe {
+        windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(windows::core::w!("C:\\"), Some(&mut free), Some(&mut total), None)
+    }
+    .ok()?;
+    Some((((total - free) * 100).checked_div(total)? as u32, free >> 30))
+}
+
 /// Charge in percent and whether it is plugged in; nothing on a desktop PC.
 pub fn battery() -> Option<(u32, bool)> {
     let mut p = SYSTEM_POWER_STATUS::default();

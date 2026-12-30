@@ -197,13 +197,15 @@ impl Default for Gestures {
 #[serde(default)]
 pub struct Tiling {
     pub auto: bool,
-    /// "dwindle", "main", "columns", "rows", "grid"
+    /// "scroll", "dwindle", "main", "columns", "rows", "grid"
     pub kind: String,
+    /// width of a new scrolling column, percent of the screen
+    pub column_width: u8,
 }
 
 impl Default for Tiling {
     fn default() -> Self {
-        Tiling { auto: false, kind: "dwindle".into() }
+        Tiling { auto: false, kind: "dwindle".into(), column_width: 50 }
     }
 }
 
@@ -271,7 +273,7 @@ impl Default for Wallpaper {
             audio: false,
             pause_covered: true,
             pause_battery: true,
-            unload_hidden: true,
+            unload_hidden: false,
             handed_off: false,
             playlist: vec![],
             playlist_minutes: 0,
@@ -364,11 +366,13 @@ pub struct TopBar {
     pub opacity: u32,
     /// show processor and memory use
     pub stats: bool,
+    /// synced lyrics in the middle; off until asked for, since the song name goes online
+    pub lyrics: bool,
 }
 
 impl Default for TopBar {
     fn default() -> Self {
-        TopBar { on: false, always: false, height: 36, opacity: 92, stats: true }
+        TopBar { on: false, always: false, height: 36, opacity: 92, stats: true, lyrics: false }
     }
 }
 
@@ -484,6 +488,9 @@ pub struct Config {
     pub app_theme: String,
     /// "paper" or "glass"
     pub app_style: String,
+    /// which generation of the interface these settings were last seen by
+    #[serde(default)]
+    pub ui_version: u32,
     pub check_updates: bool,
 }
 
@@ -511,6 +518,18 @@ impl Default for Config {
                 hk("pip", "ctrl+alt+shift+p"),
                 hk("next_monitor", "ctrl+alt+shift+n"),
                 hk("restore_all", "ctrl+alt+shift+r"),
+                hk("scroll_tiling", "ctrl+alt+shift+s"),
+                hk("auto_tile", "ctrl+alt+shift+a"),
+                hk("focus_left", "ctrl+alt+pageup"),
+                hk("focus_right", "ctrl+alt+pagedown"),
+                hk("swap_left", "ctrl+alt+shift+left"),
+                hk("swap_right", "ctrl+alt+shift+right"),
+                hk("column_width", "ctrl+alt+shift+enter"),
+                hk("control_panel", "ctrl+alt+shift+q"),
+                hk("dashboard", "ctrl+alt+shift+d"),
+                hk("lyrics", "ctrl+alt+shift+l"),
+                hk("wallpaper_next", "ctrl+alt+shift+v"),
+                hk("wallpaper_toggle", "ctrl+alt+shift+b"),
             ],
             corners: Corners::default(),
             guard: Guard::default(),
@@ -533,8 +552,9 @@ impl Default for Config {
             windows_accent: false,
             deep_glass: false,
             deep_tint: 30,
-            app_theme: "auto".into(),
-            app_style: "paper".into(),
+            app_theme: "dark".into(),
+            app_style: "lavender".into(),
+            ui_version: 2,
             check_updates: true,
         }
     }
@@ -543,6 +563,8 @@ impl Default for Config {
 impl Config {
     /// Imported files must not be able to make a gesture start a program.
     pub fn strip_programs(&mut self) {
+        // sending song names online is this computer's owner's choice
+        self.top_bar.lyrics = false;
         // only the person at this computer switches on loading into other programs
         self.deep_glass = false;
         // a file path in someone else's settings could point anywhere
@@ -598,6 +620,19 @@ pub fn load() -> Config {
 
 /// Gives settings from an older version the shortcuts added since.
 fn upgrade(mut c: Config) -> Config {
+    if c.ui_version < 1 {
+        // the redesign's look replaces Warm paper once; Liquid glass is kept
+        if c.app_style == "paper" {
+            c.app_style = "lavender".into();
+            c.app_theme = "dark".into();
+        }
+        c.ui_version = 1;
+    }
+    if c.ui_version < 2 {
+        // unloading a covered wallpaper showed the Windows one on the way back
+        c.wallpaper.unload_hidden = false;
+        c.ui_version = 2;
+    }
     for new in Config::default().hotkeys {
         if !c.hotkeys.iter().any(|h| h.action == new.action || h.keys == new.keys) {
             c.hotkeys.push(new);

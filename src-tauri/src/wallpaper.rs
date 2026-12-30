@@ -153,8 +153,9 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, status: Arc<Mutex<Status>>
                 if !hidden.iter().all(|&h| h) {
                     seen = Instant::now();
                 }
-                // hidden for a while: give the memory back until someone can see it
-                let unload = wall.unload_hidden && seen.elapsed() > Duration::from_secs(20);
+                // hidden for a while: give the memory back until someone can see it.
+                // Not on battery, where the desktop is in view and would lose its wallpaper
+                let unload = wall.unload_hidden && !battery && seen.elapsed() > Duration::from_secs(20);
                 if unload {
                     close_all(&app);
                     sent.clear();

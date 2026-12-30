@@ -1,6 +1,6 @@
 [package]
 name = "freeframe"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.96"
 
@@ -22,6 +22,7 @@ windows = { version = "0.61", features = [
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Variant",

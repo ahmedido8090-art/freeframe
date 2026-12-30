@@ -3,7 +3,7 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 let cfg, apps = [], autostart = false, status = { paused: false, reason: "", hotkey_errors: [] };
-let current = "Wallpaper", ruleExe = "", switcher;
+let current = "Start here", ruleExe = "", switcher, defaultKeys = {}, trying = "";
 let deepProblem = "", screenList = [], switches = {}, info = ["", ""];
 
 // ---------- actions, grouped for the pickers
@@ -15,12 +15,13 @@ const GROUPS = {
   "Focus and swap": { focus_left: "Focus left", focus_right: "Focus right", focus_up: "Focus up", focus_down: "Focus down",
     swap_left: "Swap left", swap_right: "Swap right", swap_up: "Swap up", swap_down: "Swap down" },
   "All windows": { tile_columns: "Tile as columns", tile_rows: "Tile as rows", tile_grid: "Tile as grid", tile_main: "Tile: main + stack",
-    tile_dwindle: "Tile: dwindle", auto_tile: "Auto tiling on / off", minimize_others: "Minimize the others", minimize_all: "Minimize everything",
+    tile_dwindle: "Tile: dwindle", auto_tile: "Auto tiling on / off", scroll_tiling: "Scrolling columns on / off", column_width: "Change column width", minimize_others: "Minimize the others", minimize_all: "Minimize everything",
     restore_all: "Undo all looks" },
   "Windows and media": { show_desktop: "Show desktop", task_view: "Task view", desktop_prev: "Previous virtual desktop",
     desktop_next: "Next virtual desktop", screenshot: "Screenshot", lock: "Lock PC", volume_up: "Volume up", volume_down: "Volume down",
     mute: "Mute", media_play: "Play / pause", media_next: "Next track", media_prev: "Previous track" },
-  "Freeframe": { switcher: "Window switcher", palette: "Command palette", wallpaper_picker: "Wallpaper switcher", wallpaper_toggle: "Wallpaper on / off", wallpaper_next: "Next wallpaper" },
+  "Freeframe": { switcher: "Window switcher", palette: "Command palette", wallpaper_picker: "Wallpaper switcher", wallpaper_toggle: "Wallpaper on / off", wallpaper_next: "Next wallpaper",
+    control_panel: "Control panel", dashboard: "Dashboard", lyrics: "Top bar lyrics on / off" },
 };
 const ACTIONS = Object.assign({}, ...Object.values(GROUPS));
 const layoutActions = () => Object.fromEntries(cfg.layouts.map(l => ["layout:" + l.name, "Layout: " + l.name]));
@@ -272,7 +273,7 @@ const PAGES = {
         select(w, "fps", "Frame rate", { 15: "15 fps", 24: "24 fps", 30: "30 fps", 60: "60 fps" }),
         slider(w, "scale", "Render resolution", 30, 100, "%", "Lower uses much less of the graphics card"),
         toggle(w, "pause_covered", "Pause when a maximized window covers it"),
-        toggle(w, "unload_hidden", "Free its memory while paused for a while", "Takes about a second to come back"),
+        toggle(w, "unload_hidden", "Free its memory while covered for a while", "Saves memory, but your Windows wallpaper shows for a moment when you come back"),
         toggle(w, "pause_battery", "Pause on battery")),
       card("Rotation",
         select(w, "playlist_minutes", "Change scene every", { 0: "Never", 1: "1 minute", 5: "5 minutes", 15: "15 minutes", 60: "Hour" },
@@ -283,32 +284,48 @@ const PAGES = {
 
   "Start here": () => {
     const m = cfg.movement, g = cfg.gestures, k = modName();
-    const tile = (title, hint, scene, go) => {
-      const c = el("section", { className: "card howto", tabIndex: 0 }, scene, el("h3", { textContent: title }), el("p", { textContent: hint }));
-      c.onclick = () => { current = go; document.getElementById("page").scrollTop = 0; render(); };
+    const gesture = (what, title, hint, scene, obj, key, go) => {
+      const needs = obj === cfg.tiling || m.enabled;
+      const on = !!obj[key] && needs;
+      const box = el("input", { type: "checkbox", checked: !!obj[key], title: "Enable " + title });
+      box.onchange = () => { obj[key] = box.checked; if (box.checked && obj !== cfg.tiling) m.enabled = true; save(); render(); };
+      const tryIt = button(tried.has(what) ? "Worked ✓" : trying === what ? "Waiting for you…" : "Try it", () => {
+        if (what === "tile") return invoke("run_action", { action: "tile_columns" });
+        trying = what;
+        tried.delete(what);
+        render();
+      }, trying === what && !tried.has(what) ? "primary" : "");
+      tryIt.disabled = !on && what !== "tile";
+      const c = el("section", { className: "card" }, scene,
+        el("h3", {}, el("span", { textContent: title }), el("span", { className: "badge" + (on ? " on" : ""), textContent: on ? "Active" : "Off" })),
+        el("p", { textContent: trying === what && !tried.has(what) ? "Now do it on any window." : hint }),
+        el("div", { className: "foot" }, el("div", {}, tryIt, " ", button("Settings", () => go_(go), "link")), box));
       return c;
     };
+    const extra = (title, hint, scene) => el("section", { className: "card" }, scene,
+      el("h3", { textContent: title }), el("p", { textContent: hint }), button("Change in Gestures", () => go_("Gestures"), "link"));
     return [
-      header("Start here", "Watch, then try it on any window. Click a card to change it."),
-      el("div", { className: "howtos" },
-        tile("Move", `Hold ${k} and drag from anywhere.`, demo("move", { key: k }), "Gestures"),
-        tile("Resize", `Hold ${k} and right-drag.`, demo("resize", { key: k }), "Gestures"),
-        tile("Snap", "Drag to a screen edge.", demo("edge", { key: k }), "Gestures"),
-        tile("Swipe", `Hold ${k}, then swipe with the ${g.swipe_button || "middle"} button.`,
-          demo("swipe-left", { key: k, action: g.swipe_left }), "Gestures"),
-        tile("See through", `Hold ${k} and scroll.`, demo("wheel", { key: k, action: "opacity" }), "Gestures"),
-        tile("Auto tiling", "Windows arrange themselves.", demo("auto", { action: cfg.tiling.kind }), "Tiling")),
+      el("div", { className: "top" }, header("Start here", "Four things to learn. The rest can wait."),
+        button("Customize looks →", () => go_("Looks"), "link")),
+      el("div", { className: "gestures" },
+        gesture("move", "Move", `Hold ${k} and drag from anywhere.`, demo("move", { key: k }), m, "drag", "Gestures"),
+        gesture("resize", "Resize", `Hold ${k} and right-drag.`, demo("resize", { key: k }), m, "resize", "Gestures"),
+        gesture("snap", "Snap", `Hold ${k} and drag to a screen edge.`, demo("edge", { key: k }), m, "edge_snap", "Gestures"),
+        gesture("tile", "Auto tiling", "Windows arrange themselves.", demo("auto", { action: cfg.tiling.kind }), cfg.tiling, "auto", "Tiling")),
       m.enabled ? null : el("p", { className: "warn", textContent: "Mouse gestures are currently switched off." }),
-      card("Themes", el("div", { className: "tiles" }, ...Object.entries(THEMES).map(([name, t]) => {
-        const b = button(name, () => { applyTheme(t); toast(name + " applied"); }, "theme");
-        b.style.background = `linear-gradient(135deg, ${t.colors[2]} 35%, ${t.colors[0]}, ${t.colors[1]})`;
-        return b;
-      })), row("Themes style your windows and set the wallpaper colors", "Undo any time with Restore windows under Settings")),
+      el("details", {}, el("summary", { textContent: "More gestures" }), el("div", { className: "gestures" },
+        extra("Swipe", `Hold ${k}, then swipe with the ${g.swipe_button || "middle"} button.`, demo("swipe-left", { key: k, action: g.swipe_left })),
+        extra("See through", `Hold ${k} and scroll.`, demo("wheel", { key: k, action: "opacity" })))),
     ];
   },
 
   Looks: () => [
     header("Looks", "Applied to every app window. Use App rules to treat one app differently."),
+    card("Presets", el("div", { className: "tiles" }, ...Object.entries(THEMES).map(([name, t]) => {
+      const b = button(name, () => { applyTheme(t); toast(name + " applied"); }, "theme");
+      b.style.background = `linear-gradient(135deg, ${t.colors[2]} 35%, ${t.colors[0]}, ${t.colors[1]})`;
+      return b;
+    })), row("A preset styles your windows and sets the wallpaper colors", "Undo any time with Restore windows under Settings")),
     card("Master switch",
       toggle(cfg, "looks_enabled", "Style my windows", "Turning this off puts every window back"),
       toggle(cfg, "match_wallpaper", "Colors follow the wallpaper"),
@@ -363,7 +380,8 @@ const PAGES = {
         select(where, "mode", "Where it shows", { desktop: "Desktop only, windows cover it", always: "Always, above windows" }, "When always on, maximized windows stop below it"),
         slider(b, "height", "Height", 28, 52, " px"),
         slider(b, "opacity", "Solidness", 30, 100, "%"),
-        toggle(b, "stats", "Processor and memory use")),
+        toggle(b, "stats", "Processor and memory use"),
+        toggle(b, "lyrics", "Synced lyrics in the pill", "Sends the title and artist of the playing song to lrclib.net. Off until you turn it on")),
       card("Using it",
         row("The pill", "Hover for music controls and a timer. It also shows the volume when it changes"),
         row("Status", "Click the time for this month. Scroll to change the volume, click it to mute")),
@@ -392,6 +410,10 @@ const PAGES = {
         toggle(c.music, "on", "Music controls", "Previous, play and next for whatever is playing"),
         toggle(c.calendar, "on", "Calendar", "Click a day to add a note. Notes stay on this PC"),
         toggle(c.weather, "on", "Weather", c.weather.city || "Choose a city below")),
+      card("Panels",
+        ...[["control_panel", "Control panel", "Volume, music, timer, Wi-Fi, Bluetooth and power"],
+          ["dashboard", "Dashboard", "Calendar, weather, processor, memory, disk and music"]].map(([action, name, hint]) =>
+          row(name, hint + (keysOf(action) ? " · " + keysOf(action) : ""), button("Open", () => invoke("run_action_quiet", { action }))))),
       card("Weather",
         row("City", "Only the name you type, then its position, is sent to open-meteo.com", city, lookup),
         found,
@@ -480,13 +502,19 @@ const PAGES = {
       await invoke("save_layout", { name: n });
       toast("Layout saved");
     }, "primary");
-    const kinds = { dwindle: "Dwindle", main: "Main + stack", columns: "Columns", rows: "Rows", grid: "Grid" };
+    const kinds = { scroll: "Scrolling columns", dwindle: "Dwindle", main: "Main + stack", columns: "Columns", rows: "Rows", grid: "Grid" };
     const t = cfg.tiling;
     return [
       header("Tiling", "Let windows arrange themselves, tile once, or save a layout and bring it back."),
       show("Auto tiling", "Every window gets a place. Drag one onto another to swap them.", demo("auto", { action: t.kind }),
         toggle(t, "auto", "Enabled"), select(t, "kind", "Arrangement", kinds, null, true)),
-      el("div", { className: "howtos" }, ...Object.entries(kinds).map(([id, label]) =>
+      t.kind !== "scroll" ? null : card("Scrolling columns",
+        select(t, "column_width", "New column width", { 33: "One third", 50: "Half", 67: "Two thirds", 100: "Full width" },
+          "Columns never get narrower as you open more windows; the row scrolls instead. Resize one to set its own width"),
+        ...[["focus_left", "Focus the column to the left"], ["focus_right", "Focus the column to the right"], ["swap_left", "Move column left"],
+          ["swap_right", "Move column right"], ["column_width", "Change column width"]].map(([action, label]) =>
+          row(label, null, el("kbd", { textContent: keysOf(action) || "no shortcut" })))),
+      el("div", { className: "howtos" }, ...Object.entries(kinds).filter(([id]) => id !== "scroll").map(([id, label]) =>
         el("section", { className: "card howto" }, demo("tile-" + id), el("h3", { textContent: label }),
           button("Tile now", () => invoke("run_action", { action: "tile_" + id }))))),
       card("Saved layouts",
@@ -516,7 +544,7 @@ const PAGES = {
           save(); render();
         }), box);
     };
-    const key = cfg.hotkeys.find(h => h.action === "pip")?.keys;
+    const key = keysOf("pip");
     return [
       header("Pop-out and sound", "Keep any window in view while you work, and hear what you do."),
       card("Picture in picture",
@@ -540,27 +568,36 @@ const PAGES = {
   },
 
   Hotkeys: () => {
+    // a combination belongs to one action: taking it leaves the other one empty
+    const set = (action, keys) => {
+      for (const h of cfg.hotkeys) if (keys && h.action !== action && h.keys === keys) h.keys = "";
+      const mine = cfg.hotkeys.find(h => h.action === action);
+      if (mine) mine.keys = keys; else cfg.hotkeys.push({ action, keys });
+      save(); render();
+    };
     const rows = group => Object.entries(group).map(([action, label]) => {
-      const hk = cfg.hotkeys.find(h => h.action === action);
-      const input = el("input", { value: hk?.keys ?? "", placeholder: "Click, then press keys", readOnly: true });
-      const set = keys => {
-        cfg.hotkeys = cfg.hotkeys.filter(h => h.action !== action && (!keys || h.keys !== keys));
-        cfg.hotkeys.push({ action, keys });
-        save(); render();
-      };
+      const keys = keysOf(action), fallback = defaultKeys[action] || "";
+      const input = el("input", { value: keys, placeholder: "Click, then press keys", readOnly: true, className: "keys" });
       input.onkeydown = e => {
         if (e.key === "Tab") return;
         e.preventDefault();
-        if (e.key === "Backspace" || e.key === "Delete") return set("");
+        if (e.key === "Backspace" || e.key === "Delete") return set(action, "");
         const k = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5)
-          : e.code.startsWith("Arrow") ? e.code.slice(5) : /^(F\d+|Space|Enter)$/.test(e.code) ? e.code : null;
+          : e.code.startsWith("Arrow") ? e.code.slice(5) : /^(F\d+|Space|Enter|PageUp|PageDown|Home|End)$/.test(e.code) ? e.code : null;
         const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "win"].filter(Boolean);
-        if (k && mods.length) set([...mods, k.toLowerCase()].join("+"));
+        if (k && mods.length) set(action, [...mods, k.toLowerCase()].join("+"));
       };
-      const bad = hk && status.hotkey_errors.includes(hk.keys);
-      return row(label, bad ? "Taken by Windows or another app" : null, input);
+      const reset = button("Reset", () => set(action, fallback));
+      reset.disabled = keys === fallback;
+      reset.title = fallback ? "Back to " + fallback : "Back to no shortcut";
+      return row(label, keys && status.hotkey_errors.includes(keys) ? "Taken by Windows or another app" : null, input, reset);
     });
     return [header("Hotkeys", "Click a box and press a combination with Ctrl, Alt, Shift or Win. Backspace clears it."),
+      card("All shortcuts", row("Put every shortcut back to its default", null, button("Reset all", e => {
+        if (e.target.textContent === "Reset all") return (e.target.textContent = "Click again to reset all");
+        cfg.hotkeys = Object.entries(defaultKeys).map(([action, keys]) => ({ action, keys }));
+        save(); render();
+      }))),
       ...Object.entries({ ...GROUPS, ...(cfg.layouts.length ? { Layouts: layoutActions() } : {}) }).map(([name, g]) => card(name, ...rows(g)))];
   },
 
@@ -589,7 +626,7 @@ const PAGES = {
         row("Extra games", "Program names, separated by commas", games),
         el("div", { className: "row warn", textContent: "This lowers anti-cheat risk but cannot guarantee it. If a game objects, quit Freeframe from the tray before playing." })),
       card("Appearance",
-        select(cfg, "app_style", "Style", { paper: "Warm paper", glass: "Liquid glass" }, "Also used by the top bar and widgets. Plain while on battery", true),
+        select(cfg, "app_style", "Style", { lavender: "Lavender", paper: "Warm paper", glass: "Liquid glass" }, "Also used by the top bar and widgets. Plain while on battery", true),
         select(cfg, "app_theme", "Light or dark", { auto: "Follow Windows", light: "Light", dark: "Dark" }, null, true),
         toggle(cfg, "match_wallpaper", "Colors follow the wallpaper", "Accent in Freeframe, the bar and widgets, and window borders", true),
         toggle(cfg, "windows_accent", "Windows accent color follows the wallpaper",
@@ -629,6 +666,15 @@ const PAGES = {
   },
 };
 
+const keysOf = action => cfg.hotkeys.find(h => h.action === action)?.keys || "";
+const NAV = { Overview: ["Start here"], Workspace: ["Wallpaper", "Looks", "Desktop widgets"],
+  Windowing: ["Tiling", "Gestures", "App rules", "Pop-out and sound"], System: ["Taskbar", "Top bar", "Hotkeys", "Screen corners", "Settings"] };
+function go_(name) {
+  current = name;
+  document.getElementById("page").scrollTop = 0;
+  return render();
+}
+
 const emptyLook = () => ({ opacity: null, inactive_opacity: null, border: "", inactive_border: "", caption: "",
   caption_text: "", corners: "", backdrop: "", dark_title: false, topmost: false });
 
@@ -641,41 +687,80 @@ async function render() {
   if (current === "Settings") deepProblem = await invoke("deep_problem");
   // from the settings in hand: asking the program now would get the old ones
   const glassy = cfg.app_style === "glass" && !(await invoke("on_battery"));
-  applyAppearance({ theme: cfg.app_theme, style: glassy ? "glass" : "paper", colors: cfg.wallpaper.colors, match: cfg.match_wallpaper });
+  applyAppearance({ theme: cfg.app_theme, style: glassy ? "glass" : cfg.app_style === "paper" ? "paper" : "lavender", colors: cfg.wallpaper.colors, match: cfg.match_wallpaper });
   invoke("window_glass", { on: glassy, dark: document.documentElement.dataset.theme === "dark" });
   page.replaceChildren(...PAGES[current]().filter(Boolean));
   if (current === "Wallpaper") switcher.element.querySelector(".sw-preview video")?.play().catch(() => {});
   page.scrollTop = scroll;
-  document.getElementById("nav").replaceChildren(...Object.keys(PAGES).map(name =>
-    button(name, () => { current = name; page.scrollTop = 0; render(); }, name === current ? "on" : "")));
+  document.getElementById("nav").replaceChildren(...Object.entries(NAV).flatMap(([group, names]) => [
+    el("h4", { textContent: group }), ...names.map(name => button(name, () => go_(name), name === current ? "on" : ""))]));
   drawWelcome();
 }
 
-// ---------- command palette
+// ---------- search: pages, settings and actions
 const palette = document.getElementById("palette");
 const search = document.getElementById("search");
-let matches = [], picked = 0;
+let matches = [], picked = 0, index = [];
+
+/** Every page and the names of the settings on it. */
+function searchIndex() {
+  const out = [];
+  for (const name of Object.keys(PAGES)) {
+    out.push({ label: name, hint: "Page", run: () => jump(name) });
+    let nodes = [];
+    try { nodes = PAGES[name]().filter(Boolean); } catch (e) { console.warn(name, e); }
+    const seen = new Set();
+    for (const node of nodes) {
+      if (node === switcher?.element) continue;
+      for (const e of node.querySelectorAll(".row .label, h2, h3")) {
+        const label = (e.matches(".label") ? e.firstChild?.textContent : e.firstElementChild?.textContent || e.textContent) || "";
+        if (label && !seen.has(label)) { seen.add(label); out.push({ label, hint: name, run: () => jump(name, label) }); }
+      }
+    }
+  }
+  return out;
+}
+async function jump(name, label) {
+  palette.hidden = true;
+  await go_(name);
+  if (!label) return;
+  const found = [...document.querySelectorAll("#page .row .label, #page h2, #page h3")]
+    .find(e => (e.matches(".label") ? e.firstChild?.textContent : e.firstElementChild?.textContent || e.textContent) === label);
+  const target = found?.closest(".row, .card");
+  if (!target) return;
+  const fold = target.closest("details");
+  if (fold) fold.open = true;
+  target.scrollIntoView({ block: "center" });
+  target.classList.add("found");
+  setTimeout(() => target.classList.remove("found"), 1700);
+}
 function drawResults() {
-  const q = search.value.toLowerCase();
-  matches = Object.entries(allActions()).filter(([a, label]) => a !== "palette" && label.toLowerCase().includes(q));
+  const q = search.value.trim().toLowerCase();
+  const actions = Object.entries(allActions()).filter(([a]) => a !== "palette")
+    .map(([a, label]) => ({ label, hint: keysOf(a) || "Action", run: () => { palette.hidden = true; invoke("run_action", { action: a }); } }));
+  matches = (q ? [...index, ...actions] : actions).filter(m => m.label.toLowerCase().includes(q))
+    .sort((a, b) => Number(!a.label.toLowerCase().startsWith(q)) - Number(!b.label.toLowerCase().startsWith(q)));
   picked = Math.min(picked, Math.max(matches.length - 1, 0));
-  document.getElementById("results").replaceChildren(...matches.map(([a, label], i) =>
-    el("li", { textContent: label, className: i === picked ? "on" : "", onclick: () => run(a) })));
+  document.getElementById("results").replaceChildren(...matches.map((m, i) =>
+    el("li", { className: i === picked ? "on" : "", onclick: m.run }, el("span", { textContent: m.label }), el("small", { textContent: m.hint }))));
   document.querySelector("#results li.on")?.scrollIntoView({ block: "nearest" });
 }
-function run(action) { palette.hidden = true; invoke("run_action", { action }); }
-function openPalette() { palette.hidden = false; search.value = ""; picked = 0; drawResults(); search.focus(); }
+function openPalette() { index = searchIndex(); palette.hidden = false; search.value = ""; picked = 0; drawResults(); search.focus(); }
 search.oninput = () => { picked = 0; drawResults(); };
 search.onkeydown = e => {
   if (e.key === "ArrowDown") picked = Math.min(picked + 1, matches.length - 1);
   else if (e.key === "ArrowUp") picked = Math.max(picked - 1, 0);
-  else if (e.key === "Enter" && matches[picked]) return run(matches[picked][0]);
+  else if (e.key === "Enter" && matches[picked]) return matches[picked].run();
   else if (e.key === "Escape") return (palette.hidden = true);
   else return;
   e.preventDefault();
   drawResults();
 };
 palette.onclick = e => { if (e.target === palette) palette.hidden = true; };
+document.getElementById("find").onclick = openPalette;
+addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+});
 
 // ---------- first-run walkthrough
 const tried = new Set();
@@ -700,7 +785,7 @@ function drawWelcome() {
   const steps = [
     ["Welcome to Freeframe", "Pick how it should look. You can change this any time.",
       el("div", {},
-        el("div", { className: "choices" }, choose("app_style", "paper", "Warm paper"), choose("app_style", "glass", "Liquid glass")),
+        el("div", { className: "choices" }, choose("app_style", "lavender", "Lavender"), choose("app_style", "paper", "Warm paper"), choose("app_style", "glass", "Liquid glass")),
         el("div", { className: "choices" }, choose("app_theme", "auto", "Follow Windows"), choose("app_theme", "light", "Light"), choose("app_theme", "dark", "Dark")))],
     tryIt("move", "Move", `Hold ${k} and drag a window from anywhere inside it.`, demo("move", { key: k })),
     tryIt("resize", "Resize", `Hold ${k} and drag with the right button.`, demo("resize", { key: k })),
@@ -759,12 +844,14 @@ document.getElementById("pause").onclick = () => invoke("set_paused", { paused: 
   cfg = await invoke("get_config");
   autostart = await invoke("get_autostart");
   info = await invoke("app_info");
+  defaultKeys = Object.fromEntries((await invoke("default_config")).hotkeys.map(h => [h.action, h.keys]));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render());
   await listen("palette", openPalette);
   await listen("did", e => {
-    if (welcomeStep === null || tried.has(e.payload)) return;
-    tried.add(e.payload);
-    drawWelcome();
+    if (tried.has(e.payload)) return;
+    if (welcomeStep !== null) { tried.add(e.payload); return drawWelcome(); }
+    // a drag to the edge reports "move" and then "snap"
+    if (trying === e.payload) { tried.add(e.payload); if (current === "Start here") render(); }
   });
   await listen("config", e => { cfg = e.payload; switcher?.refresh(); render(); });
   await render();

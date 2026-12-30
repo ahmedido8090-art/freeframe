@@ -1,0 +1,43 @@
+:root { --paper: #17171e; --sheet: #1f1f28; --over: #282833; --ink: #e9e8f0; --dim: #9d9bad; --rule: #ffffff12; --accent: #a99bf5; --accent-ink: #17122e; color-scheme: dark; }
+:root[data-theme="light"] { --paper: #f5f5f9; --sheet: #fff; --over: #efeef6; --ink: #22212b; --dim: #65636f; --rule: #00000012; --accent: #5b48c9; --accent-ink: #fff; color-scheme: light; }
+:root[data-style="paper"] { --paper: #f3eee4; --sheet: #fbf8f1; --over: #efe8da; --ink: #2e2a24; --dim: #756c5f; --accent: #a4492c; --accent-ink: #fff8ef; }
+:root[data-style="paper"][data-theme="dark"] { --paper: #23201c; --sheet: #2b2722; --over: #35302a; --ink: #ebe3d4; --dim: #a39a8a; --accent: #d0704c; --accent-ink: #1d1612; }
+* { margin: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; }
+body { background: var(--paper); color: var(--ink); font: 13px "Segoe UI Variable Text", "Segoe UI", sans-serif; user-select: none; padding: 12px; }
+body.panel { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+body.dash { display: grid; grid-template-columns: 1fr 1.15fr 1fr; gap: 10px; }
+.column { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+section { background: var(--sheet); border-radius: 12px; padding: 10px 12px; flex: none; }
+.dash .column:not(:first-child) section { flex: 1; }
+h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin-bottom: 6px; }
+button { font: inherit; color: inherit; background: var(--over); border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+button:hover { filter: brightness(1.2); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); }
+input { font: inherit; color: inherit; background: var(--over); border: 0; border-radius: 8px; padding: 5px 10px; width: 100%; }
+input[type=range] { flex: 1; padding: 0; background: none; accent-color: var(--accent); }
+.row { display: flex; align-items: center; gap: 6px; }
+.row.spread { justify-content: space-between; }
+.row.spread h2 { margin: 0; }
+.dim { color: var(--dim); }
+.song { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.controls { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 8px; }
+.control { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: none; }
+.control svg { width: 17px; height: 17px; fill: currentColor; }
+.control.main { width: 40px; height: 40px; background: var(--accent); color: var(--accent-ink); }
+.clock { flex: 1; font-size: 20px; font-variant-numeric: tabular-nums; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tiles button { height: 42px; background: var(--sheet); }
+.power button { flex: 1; white-space: nowrap; }
+.big { font-size: 44px; font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.temp { font-size: 28px; font-weight: 300; }
+.month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; margin: 6px 0 8px; }
+.month button { background: none; padding: 4px 0; }
+.month small { color: var(--dim); }
+.month .today { color: var(--accent); font-weight: 700; }
+.month .has { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--accent); }
+.month .on { background: var(--accent); color: var(--accent-ink); }
+.meter { margin-bottom: 8px; }
+.meter > div { display: flex; justify-content: space-between; }
+.meter i { display: block; height: 5px; border-radius: 3px; background: var(--over); overflow: hidden; }
+.meter b { display: block; height: 100%; background: var(--accent); }

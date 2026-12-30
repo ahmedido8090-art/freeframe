@@ -193,6 +193,21 @@ pub fn set_rect(h: HWND, r: Rect) {
     }
 }
 
+pub fn exists(h: HWND) -> bool {
+    unsafe { IsWindow(Some(h)).as_bool() }
+}
+
+/// Where a minimized window will appear when it is restored.
+pub fn set_restore_rect(h: HWND, r: Rect) {
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe {
+        if GetWindowPlacement(h, &mut p).is_ok() {
+            p.rcNormalPosition = RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
+            let _ = SetWindowPlacement(h, &p);
+        }
+    }
+}
+
 pub fn set_topmost(h: HWND, on: bool) {
     unsafe {
         let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };

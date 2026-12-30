@@ -1,5 +1,5 @@
 {
   "identifier": "default",
-  "windows": ["main", "wall-*", "picker", "card-*", "bar-*", "switcher"],
+  "windows": ["main", "wall-*", "picker", "card-*", "bar-*", "switcher", "panel", "dash"],
   "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

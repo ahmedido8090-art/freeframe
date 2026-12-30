@@ -140,6 +140,13 @@ function demo(kind, { action = "", key = "Alt", button = "Middle", caption = "" 
     play(spot, [{ transform: "scale(.4)", opacity: 0 }, { transform: "scale(.4)", opacity: 0, offset: 0.4 }, { transform: "scale(2)", opacity: 1, offset: 0.55 }, { transform: "scale(.4)", opacity: 0, offset: 0.75 }, { transform: "scale(.4)", opacity: 0 }]);
     play(win, effect(action, HOME));
     play(cursor, path([[0, 50, 50], [0.4, x, y], [0.75, x, y], [1, 50, 50]]));
+  } else if (kind === "tile-scroll" || (kind === "auto" && action === "scroll")) {
+    // a row wider than the screen slides past; no column gets narrower
+    [win, other, node("mini other")].forEach((w, i) => {
+      add(w);
+      const at = (shift) => box([2 + i * 49 - shift, 4, 47, 84]);
+      play(w, [at(0), { ...at(0), offset: 0.25 }, { ...at(49), offset: 0.45 }, { ...at(49), offset: 0.75 }, at(0)], 4200);
+    });
   } else if (kind.startsWith("tile-") || kind === "auto") {
     const layout = kind === "auto" ? action || "dwindle" : kind.slice(5);
     const slots = {

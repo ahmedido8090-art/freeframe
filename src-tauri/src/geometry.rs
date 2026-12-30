@@ -75,6 +75,33 @@ pub fn tile(kind: &str, n: usize, area: Rect, gap: i32) -> Vec<Rect> {
     }
 }
 
+/// Narrowest a scrolling column gets, in pixels, on any screen that has the room.
+pub const MIN_COLUMN: i32 = 480;
+
+/// A row of columns that may be wider than the screen. Widths are percentages.
+/// Returns where each column goes and the scroll position, moved only as far as
+/// needed to show the focused column whole.
+pub fn ribbon(widths: &[u8], focus: usize, area: Rect, gap: i32, offset: i32) -> (Vec<Rect>, i32) {
+    if widths.is_empty() {
+        return (vec![], 0);
+    }
+    let a = area.shrink(gap);
+    let mut at = 0;
+    let spans: Vec<(i32, i32)> = widths
+        .iter()
+        .map(|&p| {
+            let w = ((a.w + gap) * p as i32 / 100 - gap).max(MIN_COLUMN).min(a.w);
+            let start = at;
+            at += w + gap;
+            (start, w)
+        })
+        .collect();
+    let total = at - gap;
+    let (start, w) = spans[focus.min(spans.len() - 1)];
+    let offset = offset.min(start).max(start + w - a.w).min(total - a.w).max(0);
+    (spans.into_iter().map(|(s, w)| Rect::new(a.x + s - offset, a.y, w, a.h)).collect(), offset)
+}
+
 /// Index of the closest rectangle lying in a direction ("left", "right", "up", "down").
 pub fn neighbor(from: Rect, others: &[Rect], dir: &str) -> Option<usize> {
     let center = |r: &Rect| (r.x + r.w / 2, r.y + r.h / 2);
@@ -167,6 +194,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn columns_keep_their_width_and_scroll_to_the_focus() {
+        let (two, o) = ribbon(&[50, 50], 1, A, 8, 0);
+        assert_eq!(o, 0, "two halves fit");
+        assert_eq!(two[1].right(), 1912);
+        let (four, o) = ribbon(&[50; 4], 3, A, 8, 0);
+        assert!(four.iter().all(|r| r.w == two[0].w), "more windows never make columns narrower");
+        assert_eq!(four[3].right(), 1912);
+        assert!(four[0].right() < 0);
+        let (back, _) = ribbon(&[50; 4], 2, A, 8, o);
+        assert_eq!(back[3].right(), 1912, "no scrolling while the focus is already visible");
+        let (narrow, _) = ribbon(&[33], 0, Rect::new(0, 0, 1000, 700), 8, 0);
+        assert_eq!(narrow[0].w, MIN_COLUMN);
     }
 
     #[test]

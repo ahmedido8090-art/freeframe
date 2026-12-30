@@ -15,17 +15,19 @@ function readable(hex, dark) {
   return `hsl(${Math.round(h * 60)} ${Math.round(Math.min(s, 0.85) * 100)}% ${Math.round(light * 100)}%)`;
 }
 
-/** `t` = { theme: "auto"|"light"|"dark", style: "paper"|"glass", colors: [..], match: bool } */
+/** `t` = { theme: "auto"|"light"|"dark", style: "lavender"|"paper"|"glass", colors: [..], match: bool } */
 function applyAppearance(t) {
   const dark = t.theme === "dark" || (t.theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   const root = document.documentElement;
   root.dataset.theme = dark ? "dark" : "light";
-  root.dataset.style = t.style || "paper";
+  root.dataset.style = t.style || "lavender";
   if (t.match && t.colors?.[0]) {
     root.style.setProperty("--accent", readable(t.colors[0], dark));
     root.style.setProperty("--accent-ink", dark ? "#17130f" : "#fff");
+    root.style.setProperty("--soft", readable(t.colors[0], dark).replace(")", " / .14)"));
   } else {
     root.style.removeProperty("--accent");
     root.style.removeProperty("--accent-ink");
+    root.style.removeProperty("--soft");
   }
 }
