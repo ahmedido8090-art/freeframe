@@ -6,17 +6,19 @@ const stage = document.getElementById("stage");
 const QUOTES = ["Start small. Start now.", "Done beats perfect.", "One window at a time.", "Rest is part of the work.",
   "Make it work, then make it lovely.", "Slow is smooth, smooth is fast.", "Curiosity is a good compass.", "Ship it, then listen."];
 let cfg, tick = { paused: false, x: -1, y: -1, down: false, audio: [], cpu: 0, ram: 0, playing: null };
-let renderer, canvas, media, frame = 0, time = 0, last = performance.now(), wasDown = false, click = [0, 0, 9];
+let renderer, canvas, media, motion, frame = 0, time = 0, last = performance.now(), wasDown = false, click = [0, 0, 9];
 
 const usesShader = () => !["image", "video", "web"].includes(cfg.scene);
 
 /** Swaps what fills the screen. Errors fall back to a built-in scene. */
 async function build() {
   stage.replaceChildren();
-  renderer = canvas = media = null;
+  renderer = canvas = media = motion = null;
   const url = cfg.file ? convertFileSrc(cfg.file) : "";
   if (cfg.scene === "image" && url) {
-    stage.append(Object.assign(document.createElement("img"), { src: url }));
+    const picture = Object.assign(document.createElement("img"), { src: url });
+    stage.append(picture);
+    motion = makeMotion(picture);
   } else if (cfg.scene === "video" && url) {
     media = Object.assign(document.createElement("video"), { src: url, muted: true, loop: true, autoplay: true, playsInline: true });
     stage.append(media);
@@ -46,14 +48,15 @@ function resize() {
 }
 addEventListener("resize", resize);
 
-const animated = () => cfg && (usesShader() || cfg.widgets.some((w) => w.kind === "visualizer"));
+const animated = () => cfg && (usesShader() || (motion && moving(cfg.motion)) || cfg.widgets.some((w) => w.kind === "visualizer"));
 
 /** One timer at the chosen frame rate; none at all while paused or for still content. */
 let timer = 0;
 function schedule() {
   clearTimeout(timer);
   timer = 0;
-  if (!tick.paused && animated()) timer = setTimeout(draw, 1000 / cfg.fps);
+  // a slow zoom stutters below 30 frames a second
+  if (!tick.paused && animated()) timer = setTimeout(draw, 1000 / (motion ? Math.max(cfg.fps, 30) : cfg.fps));
 }
 
 function draw() {
@@ -69,6 +72,7 @@ function draw() {
       x: tick.x, y: tick.y, click, audio: cfg.audio || cfg.scene === "spectrum" ? tick.audio : [],
     });
   }
+  motion?.draw(dt, cfg.motion, tick);
   drawVisualizers();
   schedule();
 }
@@ -157,6 +161,8 @@ async function apply(next) {
   cfg = next;
   if (rebuild) await build();
   else resize();
+  // once more, so movement that was just switched off settles back
+  motion?.draw(0, cfg.motion, tick);
   document.getElementById("dim").style.opacity = cfg.dim / 100;
   buildWidgets();
   schedule();

@@ -16,7 +16,9 @@ function createSwitcher({ full = false } = {}) {
   const panel = make("div", { className: "sw-panel", hidden: true });
   const actions = make("div", { className: "sw-actions" });
   const fan = make("div", { className: "sw-fan" });
-  root.append(previewBox, make("header", {}, tabs, tools), note, panel, actions, fan);
+  const motionBox = make("div", { className: "sw-motion", hidden: true });
+  root.append(previewBox, make("header", {}, tabs, tools), note, panel, motionBox, actions, fan);
+  let motion, motionFor, last = performance.now();
 
   let wall, files = [], online = [], workshop = [], tab = "Built-in", items = [], index = 0, page = 1;
   let renderer, previewCanvas, time = 6, busy = false, hasKey = false, sites = [], downloading = null;
@@ -143,7 +145,33 @@ function createSwitcher({ full = false } = {}) {
         } catch (err) { say(err); }
       }));
     }
+    if (item.kind === "image") list.push(btn("Movement", () => { motionBox.hidden = !motionBox.hidden; }));
+    else motionBox.hidden = true;
     actions.replaceChildren(...list);
+  }
+
+  /** The choices for still pictures; they apply to whichever picture is showing. */
+  function drawMotion() {
+    const m = wall.motion;
+    const save = () => invoke("set_motion", { motion: m }).catch(say);
+    const check = (key, text) => {
+      const box = make("input", { type: "checkbox", checked: m[key] });
+      box.onchange = () => { m[key] = box.checked; save(); };
+      return make("label", {}, box, " " + text);
+    };
+    const over = make("select", {}, ...Object.entries(OVERLAYS).map(([value, textContent]) => make("option", { value, textContent })));
+    over.value = m.overlay;
+    over.onchange = () => { m.overlay = over.value; save(); };
+    const amount = make("input", { type: "range", min: 10, max: 100, value: m.strength });
+    amount.oninput = () => { m.strength = Number(amount.value); };
+    amount.onchange = save;
+    motionBox.replaceChildren(
+      make("b", { textContent: "Movement for still pictures" }),
+      check("zoom", "Slow zoom and drift"),
+      check("depth", "Follow the mouse"),
+      check("pulse", "Pulse with the music"),
+      make("label", {}, "On top ", over),
+      make("label", {}, "Strength ", amount));
   }
 
   let previewFor = "", previewWait;
@@ -161,14 +189,35 @@ function createSwitcher({ full = false } = {}) {
         previewBox.replaceChildren(make("img", { src: src(item.thumb), className: "soft" }));
       } else if (item.kind === "video") {
         previewBox.replaceChildren(make("video", { src: src(item.path), muted: true, loop: true, autoplay: true }));
-      } else previewBox.replaceChildren(make("img", { src: src(item.path) }));
+      } else {
+        const picture = make("img", { src: src(item.path) });
+        previewBox.replaceChildren(picture);
+        motion = makeMotion(picture);
+        motionFor = picture;
+      }
     }, 160);
   }
+
+  // pictures move as they will on the desktop; the music is made up
+  const pictures = setInterval(() => {
+    const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    if (document.hidden || !root.getClientRects().length || !motionFor?.isConnected) return;
+    const hit = Math.max(0, Math.sin(now / 160)) ** 6;
+    motion.draw(dt, wall.motion, { x: pointer.x, y: pointer.y, audio: Array(32).fill(hit * 0.7) });
+  }, 33);
+  const pointer = { x: -1, y: -1 };
+  root.addEventListener("pointermove", (e) => {
+    const r = root.getBoundingClientRect();
+    pointer.x = (e.clientX - r.left) / r.width;
+    pointer.y = (e.clientY - r.top) / r.height;
+  });
+  root.addEventListener("pointerleave", () => { pointer.x = pointer.y = -1; });
 
   // built-in scenes keep moving in the preview, only while it can be seen
   const ticker = setInterval(() => {
     const item = items[index], canvas = previewBox.firstElementChild;
-    if (document.hidden || !root.offsetParent || item?.kind !== "scene" || previewFor !== item.id || !canvas) return;
+    if (document.hidden || !root.getClientRects().length || item?.kind !== "scene" || previewFor !== item.id || !canvas) return;
     time += 0.07 * (wall.speed / 50);
     drawScene(canvas, item.id);
   }, 70);
@@ -345,7 +394,7 @@ function createSwitcher({ full = false } = {}) {
   sort.onchange = kind.onchange = () => search(1);
   query.onkeydown = (e) => { if (e.key === "Enter") search(1); if (e.key === "Escape") query.blur(); };
   (full ? root : fan).addEventListener("wheel", (e) => {
-    if (e.target.closest("select, .sw-panel")) return;
+    if (e.target.closest("select, .sw-panel, .sw-motion")) return;
     e.preventDefault();
     move(Math.sign(e.deltaY || e.deltaX));
   }, { passive: false });
@@ -371,6 +420,7 @@ function createSwitcher({ full = false } = {}) {
   (async () => {
     wall = await invoke("get_wallpaper");
     [files, hasKey, sites] = await Promise.all([invoke("library"), invoke("has_steam_key"), invoke("free_sites")]);
+    drawMotion();
     await pickTab("Built-in");
     show(Math.max(0, Object.keys(SCENES).indexOf(wall.scene)));
     if (full) root.focus();
@@ -383,8 +433,9 @@ function createSwitcher({ full = false } = {}) {
       const next = await invoke("get_wallpaper");
       const recolor = String(next.colors) !== String(wall?.colors);
       wall = next;
+      drawMotion();
       if (recolor && tab === "Built-in") show(index);
     },
-    destroy() { clearInterval(ticker); removeEventListener("keydown", onKey); resized.disconnect(); root.remove(); },
+    destroy() { clearInterval(ticker); clearInterval(pictures); removeEventListener("keydown", onKey); resized.disconnect(); root.remove(); },
   };
 }

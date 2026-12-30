@@ -1,7 +1,7 @@
 //! The quick control panel and the dashboard: windows that exist only while open
-//! and close when you click away. Also the data behind them and the lyrics.
+//! and close when you click away. Also the data behind them.
 
-use crate::{media, web, win, App};
+use crate::{media, win};
 use std::sync::{LazyLock, Mutex};
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
@@ -126,34 +126,4 @@ pub fn open_settings(window: tauri::WebviewWindow, page: String) {
     };
     crate::keys::open(uri);
     close_overlay(window);
-}
-
-type Lines = Vec<(u64, String)>;
-/// The last song looked up, so each one is only asked about once.
-static FOUND: LazyLock<Mutex<(String, Lines)>> = LazyLock::new(Default::default);
-
-#[tauri::command]
-pub(crate) async fn lyrics(app: tauri::State<'_, App>) -> Result<serde_json::Value, String> {
-    let bar = app.cfg.lock().unwrap().top_bar.clone();
-    if !(bar.on && bar.lyrics) {
-        return Err("lyrics are switched off".into());
-    }
-    let Some(song) = media::now_playing().filter(|s| !s.title.is_empty()) else {
-        return Ok(serde_json::json!({ "title": "", "lines": [] }));
-    };
-    let (position, length) = media::position().unwrap_or_default();
-    let key = format!("{}\n{}", song.artist, song.title);
-    let known = {
-        let found = FOUND.lock().unwrap();
-        (found.0 == key).then(|| found.1.clone())
-    };
-    let lines = match known {
-        Some(lines) => lines,
-        None => {
-            let lines = web::lyrics(&song.title, &song.artist, length)?;
-            *FOUND.lock().unwrap() = (key, lines.clone());
-            lines
-        }
-    };
-    Ok(serde_json::json!({ "title": song.title, "artist": song.artist, "playing": song.playing, "position": position, "lines": lines }))
 }

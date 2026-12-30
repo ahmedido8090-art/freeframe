@@ -55,37 +55,6 @@ pub fn weather(lat: f64, lon: f64, fahrenheit: bool) -> Result<serde_json::Value
     )
 }
 
-/// Time in milliseconds and the words sung then, from an LRC file.
-pub fn parse_lrc(text: &str) -> Vec<(u64, String)> {
-    let mut out: Vec<(u64, String)> = text
-        .lines()
-        .filter_map(|line| {
-            let (stamp, words) = line.strip_prefix('[')?.split_once(']')?;
-            let (min, sec) = stamp.split_once(':')?;
-            let ms = min.parse::<u64>().ok()? * 60_000 + (sec.parse::<f64>().ok()? * 1000.0) as u64;
-            Some((ms, words.trim().to_string()))
-        })
-        .collect();
-    out.sort_by_key(|l| l.0);
-    out
-}
-
-/// Timed lyrics from lrclib.net (free, no account). Only the song's title and
-/// artist are sent. An empty list means it has none for this song.
-pub fn lyrics(title: &str, artist: &str, length_ms: u64) -> Result<Vec<(u64, String)>, String> {
-    let v = get_json(agent().get("https://lrclib.net/api/search").query("track_name", title).query("artist_name", artist))?;
-    let seconds = length_ms as f64 / 1000.0;
-    Ok(v.as_array()
-        .into_iter()
-        .flatten()
-        .filter(|r| r["syncedLyrics"].as_str().is_some_and(|s| !s.is_empty()))
-        // the version whose length is closest to what is playing
-        .min_by_key(|r| (r["duration"].as_f64().unwrap_or(0.0) - seconds).abs() as u64)
-        .and_then(|r| r["syncedLyrics"].as_str())
-        .map(parse_lrc)
-        .unwrap_or_default())
-}
-
 fn numbers(v: &str) -> Vec<u32> {
     v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
@@ -167,12 +136,6 @@ mod tests {
         let path = super::download_installer().unwrap();
         assert!(std::fs::metadata(&path).unwrap().len() > 1_000_000);
         std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn reads_timed_lyrics() {
-        let l = super::parse_lrc("[ar: x]\n[00:12.50] second\n[00:01.00]first\nplain");
-        assert_eq!(l, vec![(1000, "first".to_string()), (12500, "second".to_string())]);
     }
 
     #[test]

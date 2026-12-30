@@ -2,8 +2,8 @@
 //! Audio is analysed in memory and never stored or sent anywhere.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, Instant};
 use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Sessions;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
@@ -117,12 +117,72 @@ pub struct Playing {
     pub playing: bool,
 }
 
-pub fn now_playing() -> Option<Playing> {
-    let session = Sessions::RequestAsync().ok()?.get().ok()?.GetCurrentSession().ok()?;
+/// What was playing when last read.
+#[derive(Default)]
+struct Media {
+    seen: Option<Playing>,
+    asked: Option<Instant>,
+    /// counts finished readings, so the first caller can wait for one
+    readings: u64,
+}
+
+static MEDIA: Mutex<Media> = Mutex::new(Media { seen: None, asked: None, readings: 0 });
+
+fn read(sessions: &Sessions) -> Option<Playing> {
+    let session = sessions.GetCurrentSession().ok()?;
     let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
     let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
     let playing = status == windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
     Some(Playing { title: props.Title().ok()?.to_string(), artist: props.Artist().ok()?.to_string(), playing })
+}
+
+/// The only thread that talks to Windows' media service, over one connection.
+/// Asking afresh each time left thousands of threads behind, and a service that
+/// stops answering would otherwise catch every caller.
+fn watch_media() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let mut sessions: Option<Sessions> = None;
+            loop {
+                let wanted = MEDIA.lock().unwrap().asked.is_some_and(|t| t.elapsed() < Duration::from_secs(10));
+                if wanted {
+                    if sessions.is_none() {
+                        sessions = Sessions::RequestAsync().ok().and_then(|r| r.get().ok());
+                    }
+                    let seen = sessions.as_ref().and_then(read);
+                    let mut m = MEDIA.lock().unwrap();
+                    m.seen = seen;
+                    m.readings += 1;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    });
+}
+
+pub fn now_playing() -> Option<Playing> {
+    let before = {
+        let mut m = MEDIA.lock().unwrap();
+        // after a quiet spell the stored answer is stale
+        if !m.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+            m.seen = None;
+        }
+        m.asked = Some(Instant::now());
+        m.seen.is_none().then_some(m.readings)
+    };
+    watch_media();
+    if let Some(before) = before {
+        // give the worker a moment, but never wait on Windows itself
+        let start = Instant::now();
+        while MEDIA.lock().unwrap().readings == before && start.elapsed() < Duration::from_millis(700) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    MEDIA.lock().unwrap().seen.clone()
 }
 
 #[derive(Default)]
@@ -175,24 +235,6 @@ pub fn set_volume(percent: u32) {
         };
         let _ = level();
     }
-}
-
-/// Where the current song is and how long it lasts, in milliseconds.
-pub fn position() -> Option<(u64, u64)> {
-    let session = Sessions::RequestAsync().ok()?.get().ok()?.GetCurrentSession().ok()?;
-    let t = session.GetTimelineProperties().ok()?;
-    let mut at = t.Position().ok()?.Duration;
-    let playing = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?
-        == windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    if playing {
-        // apps report the position now and then; add the time since (in 100 ns units)
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() / 100;
-        let since = now as i64 + 116_444_736_000_000_000 - t.LastUpdatedTime().ok()?.UniversalTime;
-        if (0..36_000_000_000).contains(&since) {
-            at += since;
-        }
-    }
-    Some((at.max(0) as u64 / 10_000, t.EndTime().ok()?.Duration.max(0) as u64 / 10_000))
 }
 
 /// Percent used and free gigabytes of the system drive.

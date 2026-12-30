@@ -188,7 +188,6 @@ pub fn state(part: &str, cfg: &Config) -> serde_json::Value {
         "height": cfg.top_bar.height,
         "opacity": cfg.top_bar.opacity,
         "stats": cfg.top_bar.stats,
-        "lyrics": cfg.top_bar.lyrics,
         "theme": cfg.app_theme,
         "style": glass::style(cfg),
         "colors": cfg.wallpaper.colors,

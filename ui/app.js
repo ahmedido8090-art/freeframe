@@ -21,7 +21,7 @@ const GROUPS = {
     desktop_next: "Next virtual desktop", screenshot: "Screenshot", lock: "Lock PC", volume_up: "Volume up", volume_down: "Volume down",
     mute: "Mute", media_play: "Play / pause", media_next: "Next track", media_prev: "Previous track" },
   "Freeframe": { switcher: "Window switcher", palette: "Command palette", wallpaper_picker: "Wallpaper switcher", wallpaper_toggle: "Wallpaper on / off", wallpaper_next: "Next wallpaper",
-    control_panel: "Control panel", dashboard: "Dashboard", lyrics: "Top bar lyrics on / off" },
+    control_panel: "Control panel", dashboard: "Dashboard" },
 };
 const ACTIONS = Object.assign({}, ...Object.values(GROUPS));
 const layoutActions = () => Object.fromEntries(cfg.layouts.map(l => ["layout:" + l.name, "Layout: " + l.name]));
@@ -380,8 +380,7 @@ const PAGES = {
         select(where, "mode", "Where it shows", { desktop: "Desktop only, windows cover it", always: "Always, above windows" }, "When always on, maximized windows stop below it"),
         slider(b, "height", "Height", 28, 52, " px"),
         slider(b, "opacity", "Solidness", 30, 100, "%"),
-        toggle(b, "stats", "Processor and memory use"),
-        toggle(b, "lyrics", "Synced lyrics in the pill", "Sends the title and artist of the playing song to lrclib.net. Off until you turn it on")),
+        toggle(b, "stats", "Processor and memory use")),
       card("Using it",
         row("The pill", "Hover for music controls and a timer. It also shows the volume when it changes"),
         row("Status", "Click the time for this month. Scroll to change the volume, click it to mute")),

@@ -202,6 +202,11 @@ async fn apply_wallpaper(handle: AppHandle, item: library::Item) -> Result<(), S
 }
 
 #[tauri::command]
+fn set_motion(handle: AppHandle, motion: config::Motion) {
+    change(&handle, |c| c.wallpaper.motion = motion);
+}
+
+#[tauri::command]
 fn set_favourites(handle: AppHandle, favourites: Vec<String>) {
     change(&handle, |c| c.wallpaper.favourites = favourites);
 }
@@ -689,11 +694,6 @@ pub fn run() {
                 Event::OpenPicker => open_picker_window(&handle),
                 Event::TogglePanel => overlay::toggle(&handle, "panel"),
                 Event::ToggleDashboard => overlay::toggle(&handle, "dash"),
-                Event::ToggleLyrics => change(&handle, |c| {
-                    // lyrics live in the top bar, so switching them on shows it
-                    c.top_bar.lyrics = !(c.top_bar.on && c.top_bar.lyrics);
-                    c.top_bar.on |= c.top_bar.lyrics;
-                }),
                 Event::ToggleScroll => change(&handle, |c| {
                     let on = !(c.tiling.auto && c.tiling.kind == "scroll");
                     c.tiling.auto = on;
@@ -775,7 +775,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config, set_config, default_config, status, set_paused, restore_all, run_action, save_layout, open_apps,
             get_autostart, set_autostart, run_action_quiet, get_wallpaper, pick_file, export_settings, import_settings,
-            open_picker, close_picker, overlay::close_overlay, overlay::panel_state, overlay::set_volume, overlay::power, overlay::open_settings, overlay::lyrics, library, pick_folder, wallhaven_search, apply_wallpaper, set_favourites,
+            open_picker, close_picker, overlay::close_overlay, overlay::panel_state, overlay::set_volume, overlay::power, overlay::open_settings, library, pick_folder, wallhaven_search, apply_wallpaper, set_favourites, set_motion,
             take_palette, free_sites, open_site, open_workshop_page, workshop_subscribe, workshop_search, has_steam_key,
             save_steam_key, forget_steam_key, add_files,
             wallpaper_for, screens, taskbar_switches, set_taskbar_switch, get_cards, set_events,

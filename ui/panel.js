@@ -35,8 +35,7 @@
     tile("Bluetooth", () => invoke("open_settings", { page: "bluetooth" })),
     tile("Display", () => invoke("open_settings", { page: "display" })),
     tile("Screenshot", () => action("screenshot")),
-    tile("Wallpapers", () => action("wallpaper_picker")),
-    tile("Lyrics", () => action("lyrics")));
+    tile("Wallpapers", () => action("wallpaper_picker")));
 
   // anything that ends the session asks twice
   const power = make("div", { className: "row power" }, ...[["lock", "Lock"], ["sleep", "Sleep"], ["restart", "Restart"], ["shutdown", "Shut down"]].map(([what, name]) => {

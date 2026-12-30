@@ -57,7 +57,6 @@ pub enum Event {
     ToggleScroll,
     TogglePanel,
     ToggleDashboard,
-    ToggleLyrics,
     /// a gesture was used, so the walkthrough can tick it off
     Did(String),
 }
@@ -1674,7 +1673,6 @@ impl State {
             "wallpaper_picker" => return (self.emit)(Event::OpenPicker),
             "control_panel" => return (self.emit)(Event::TogglePanel),
             "dashboard" => return (self.emit)(Event::ToggleDashboard),
-            "lyrics" => return (self.emit)(Event::ToggleLyrics),
             "switcher" if !self.paused() => return switcher::open_sticky(),
             "" => return,
             _ => {}

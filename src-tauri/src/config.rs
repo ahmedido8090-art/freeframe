@@ -220,6 +220,28 @@ pub struct Widget {
     pub text: String,
 }
 
+/// Movement added to a still picture.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Motion {
+    /// slow zoom and drift
+    pub zoom: bool,
+    /// shifts against the mouse
+    pub depth: bool,
+    /// breathes with the music
+    pub pulse: bool,
+    /// "", "rain", "snow" or "fireflies"
+    pub overlay: String,
+    /// percent
+    pub strength: u8,
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Motion { zoom: false, depth: false, pulse: false, overlay: String::new(), strength: 50 }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Wallpaper {
@@ -232,6 +254,7 @@ pub struct Wallpaper {
     pub speed: u8,
     pub intensity: u8,
     pub dim: u8,
+    pub motion: Motion,
     pub fps: u8,
     /// render resolution in percent
     pub scale: u8,
@@ -267,6 +290,7 @@ impl Default for Wallpaper {
             speed: 50,
             intensity: 60,
             dim: 0,
+            motion: Motion::default(),
             fps: 24,
             scale: 60,
             mouse: true,
@@ -366,13 +390,11 @@ pub struct TopBar {
     pub opacity: u32,
     /// show processor and memory use
     pub stats: bool,
-    /// synced lyrics in the middle; off until asked for, since the song name goes online
-    pub lyrics: bool,
 }
 
 impl Default for TopBar {
     fn default() -> Self {
-        TopBar { on: false, always: false, height: 36, opacity: 92, stats: true, lyrics: false }
+        TopBar { on: false, always: false, height: 36, opacity: 92, stats: true }
     }
 }
 
@@ -527,7 +549,6 @@ impl Default for Config {
                 hk("column_width", "ctrl+alt+shift+enter"),
                 hk("control_panel", "ctrl+alt+shift+q"),
                 hk("dashboard", "ctrl+alt+shift+d"),
-                hk("lyrics", "ctrl+alt+shift+l"),
                 hk("wallpaper_next", "ctrl+alt+shift+v"),
                 hk("wallpaper_toggle", "ctrl+alt+shift+b"),
             ],
@@ -563,8 +584,6 @@ impl Default for Config {
 impl Config {
     /// Imported files must not be able to make a gesture start a program.
     pub fn strip_programs(&mut self) {
-        // sending song names online is this computer's owner's choice
-        self.top_bar.lyrics = false;
         // only the person at this computer switches on loading into other programs
         self.deep_glass = false;
         // a file path in someone else's settings could point anywhere
@@ -633,6 +652,8 @@ fn upgrade(mut c: Config) -> Config {
         c.wallpaper.unload_hidden = false;
         c.ui_version = 2;
     }
+    // lyrics are gone; don't keep holding their shortcut
+    c.hotkeys.retain(|h| h.action != "lyrics");
     for new in Config::default().hotkeys {
         if !c.hotkeys.iter().any(|h| h.action == new.action || h.keys == new.keys) {
             c.hotkeys.push(new);

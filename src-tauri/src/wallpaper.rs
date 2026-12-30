@@ -178,7 +178,9 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, status: Arc<Mutex<Status>>
 
             let paused_all = manual || hidden.iter().all(|&h| h);
             let wants = |k: &str| wall.widgets.iter().any(|w| w.kind == k);
-            audio.listen(!paused_all && (wall.audio || wants("visualizer")));
+            // movement on still pictures may want the music or the mouse too
+            let pulse = wall.motion.pulse;
+            audio.listen(!paused_all && (wall.audio || pulse || wants("visualizer")));
             if slow.elapsed() >= Duration::from_secs(1) {
                 slow = Instant::now();
                 if !paused_all {
@@ -204,7 +206,7 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, status: Arc<Mutex<Status>>
             for (i, (label, _)) in walls(&app).iter().enumerate() {
                 let Some(&m) = win::monitors().get(i) else { continue };
                 let r = win::work_area(m).1;
-                let inside = wall.mouse && cx >= r.x && cx < r.right() && cy >= r.y && cy < r.bottom();
+                let inside = (wall.mouse || wall.motion.depth) && cx >= r.x && cx < r.right() && cy >= r.y && cy < r.bottom();
                 let tick = Tick {
                     paused: manual || hidden.get(i).copied().unwrap_or(false),
                     x: if inside { (cx - r.x) as f32 / r.w as f32 } else { -1.0 },
@@ -225,7 +227,7 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, status: Arc<Mutex<Status>>
                     let _ = app.emit_to(label.as_str(), "wall-tick", tick);
                 }
             }
-            std::thread::sleep(Duration::from_millis(if paused_all { 500 } else if wall.mouse || wall.audio || wants("visualizer") { 40 } else { 250 }));
+            std::thread::sleep(Duration::from_millis(if paused_all { 500 } else if wall.mouse || wall.audio || pulse || wall.motion.depth || wants("visualizer") { 40 } else { 250 }));
         }
         audio.listen(false);
         close_all(&app);

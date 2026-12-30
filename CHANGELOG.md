@@ -2,6 +2,21 @@
 
 Each section below is published as the notes of the matching release.
 
+## 0.5.2
+
+### Added
+- Movement for still pictures, including Wallhaven ones: slow zoom and drift, following the
+  mouse, pulsing with the music, and rain, snow or fireflies on top. Choose it with the
+  "Movement" button in the wallpaper switcher.
+
+### Removed
+- Synced lyrics in the top bar, along with their shortcut and panel button, because of a
+  memory leak. Freeframe no longer sends song names to lrclib.net.
+
+### Fixed
+- Freeframe could pile up thousands of stuck threads and slow the PC, including the mouse
+  and gestures. It now asks Windows what is playing over a single connection.
+
 ## 0.5.1
 
 ### Fixed

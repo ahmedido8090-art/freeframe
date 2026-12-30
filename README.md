@@ -29,18 +29,19 @@ A tiling arrangement where windows keep a readable width in a row that scrolls s
 in the spirit of niri. `Ctrl+Alt+Shift+S` turns it on. Columns out of view are parked off
 screen and come back when you pause, quit or switch it off, and after a crash.
 
-## Control panel, dashboard and lyrics
+## Control panel and dashboard
 
 `Ctrl+Alt+Shift+Q` opens volume, music, a timer, shortcuts and power buttons.
-`Ctrl+Alt+Shift+D` opens calendar, weather and computer load. `Ctrl+Alt+Shift+L` shows
-timed lyrics in the top bar; while that is on, the song's title and artist are sent to
-lrclib.net. Every shortcut can be changed or reset on the Hotkeys page.
+`Ctrl+Alt+Shift+D` opens calendar, weather and computer load. Every shortcut can be changed or reset on the Hotkeys page.
 
 ## Wallpaper
 
 The Wallpaper page is a switcher with live preview: 24 built-in GPU scenes, your own
 files, favourites, Wallhaven (safe-for-work only) and the Steam Workshop. Web pages,
 Shadertoy-style shaders and widgets are supported too.
+
+Still pictures can be given movement with the switcher's "Movement" button: a slow zoom,
+following the mouse, pulsing with the music, and rain, snow or fireflies on top.
 
 ### Wallpaper Engine (optional, needs to be owned on Steam)
 
