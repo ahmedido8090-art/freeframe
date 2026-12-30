@@ -12,6 +12,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
@@ -22,6 +23,7 @@ const WM_COMMAND_QUEUED: u32 = WM_APP + 1;
 const WM_DRAG_MOVE: u32 = WM_APP + 2;
 const WM_DRAG_END: u32 = WM_APP + 3;
 const WM_WHEEL: u32 = WM_APP + 4;
+const WM_MASK: u32 = WM_APP + 5;
 
 const WM_DOUBLE: u32 = WM_APP + 6;
 
@@ -87,6 +89,7 @@ impl Engine {
         let (ready, thread) = channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let shared = status.clone();
+        watch_engine();
         std::thread::spawn(move || {
             unsafe {
                 // create the message queue before anyone posts to it
@@ -98,6 +101,49 @@ impl Engine {
         });
         Engine { tx, thread: thread.recv().unwrap_or(0), status }
     }
+}
+
+// ---------------------------------------------------------------- trouble record
+
+/// The engine's latest steps, written out only if it crashes or stops responding.
+static STEPS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+static BEAT: AtomicU32 = AtomicU32::new(0);
+
+fn step(what: impl Into<String>) {
+    let what = what.into();
+    if let Ok(mut s) = STEPS.lock() {
+        if s.back() != Some(&what) {
+            s.push_back(what);
+            if s.len() > 12 {
+                s.pop_front();
+            }
+        }
+    }
+}
+
+fn steps() -> String {
+    STEPS.lock().map(|s| s.iter().cloned().collect::<Vec<_>>().join(" > ")).unwrap_or_default()
+}
+
+/// Watches from outside, because a stuck or crashed engine cannot report itself.
+fn watch_engine() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        note_hook(&format!("crash: {info}; steps: {}", steps()));
+        before(info);
+    }));
+    std::thread::spawn(|| {
+        let (mut last, mut still) = (0, 0u32);
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let beat = BEAT.load(Ordering::Relaxed);
+            still = if beat == last { still + 1 } else { 0 };
+            last = beat;
+            if still == 4 {
+                note_hook(&format!("engine not responding; steps: {}", steps()));
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------- mouse hook
@@ -138,6 +184,12 @@ struct HookState {
 static HOOK: Mutex<Option<HookState>> = Mutex::new(None);
 /// Set by the engine so the hook does nothing while paused, even before unhooking.
 static HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Counts callbacks, so the engine can tell when Windows has stopped calling us.
+static HOOK_CALLS: AtomicU32 = AtomicU32::new(0);
+/// The longest recent callback in milliseconds, if one was slow enough to matter.
+static HOOK_SLOW: AtomicU32 = AtomicU32::new(0);
+/// A callback slower than this is worth noting; Windows drops hooks that stall.
+const SLOW_MS: u32 = 100;
 
 fn down(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) < 0 }
@@ -210,10 +262,19 @@ impl Drop for MouseHook {
 
 /// Keeps the callback tiny: record the gesture and let the message loop do the work.
 unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 && HOOK_ACTIVE.load(Ordering::Relaxed) {
-        let data = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
-        if handle_mouse(wp.0 as u32, data) {
-            return LRESULT(1);
+    if code == HC_ACTION as i32 {
+        HOOK_CALLS.fetch_add(1, Ordering::Relaxed);
+        if HOOK_ACTIVE.load(Ordering::Relaxed) {
+            let data = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
+            let began = Instant::now();
+            let ours = handle_mouse(wp.0 as u32, data);
+            let ms = began.elapsed().as_millis() as u32;
+            if ms >= SLOW_MS {
+                HOOK_SLOW.fetch_max(ms, Ordering::Relaxed);
+            }
+            if ours {
+                return LRESULT(1);
+            }
         }
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
@@ -279,7 +340,8 @@ fn handle_mouse(msg: u32, d: &MSLLHOOKSTRUCT) -> bool {
     if !win::is_app_window(h) || s.ignored.contains(&win::id(h)) {
         return false;
     }
-    mask_modifier();
+    // injecting a key from inside the hook can stall it, so the engine does that
+    post(WM_MASK, 0, 0);
     if msg == WM_MOUSEWHEEL {
         let delta = (d.mouseData >> 16) as i16;
         post(WM_WHEEL, win::id(h) as usize, delta as isize);
@@ -357,6 +419,11 @@ struct State {
     procs: HashMap<u32, String>,
     procs_at: Instant,
     hook: Option<MouseHook>,
+    /// cursor position and callback count at the last health check
+    hook_seen: ((i32, i32), u32),
+    /// health checks in a row where the mouse moved and the hook heard nothing
+    hook_missed: u8,
+    hook_checked: Instant,
     /// the held button's swipe already acted, so releasing it does nothing more
     swiped: bool,
     /// set while a gesture's action runs, to skip every animation
@@ -453,6 +520,9 @@ impl State {
             procs: HashMap::new(),
             procs_at: now,
             hook: None,
+            hook_seen: ((0, 0), 0),
+            hook_missed: 0,
+            hook_checked: now,
             swiped: false,
             instant: false,
             still: vec![],
@@ -507,7 +577,9 @@ impl State {
         }
         let mut msg = MSG::default();
         while self.quit.is_none() {
-            let busy = !self.anims.is_empty() || self.glide.is_some() || !self.fades.is_empty();
+            BEAT.fetch_add(1, Ordering::Relaxed);
+            let busy = !self.anims.is_empty() || self.glide.is_some() || !self.fades.is_empty()
+                || (self.move_start.is_some() && down(VK_LBUTTON));
             let tick = match self.cfg.performance.as_str() {
                 _ if busy => 8,
                 "eco" => 500,
@@ -541,6 +613,9 @@ impl State {
     }
 
     fn message(&mut self, m: &MSG) {
+        if m.message >= WM_APP || m.message == WM_HOTKEY {
+            step(format!("message {}", m.message));
+        }
         match m.message {
             WM_COMMAND_QUEUED => {
                 while let Ok(c) = self.rx.try_recv() {
@@ -554,6 +629,7 @@ impl State {
             }
             WM_DRAG_MOVE => self.drag_move(),
             WM_DRAG_END => self.drag_end(),
+            WM_MASK => mask_modifier(),
             WM_WHEEL => {
                 (self.emit)(Event::Did("wheel".into()));
                 self.wheel(m.wParam.0 as isize, m.lParam.0)
@@ -684,6 +760,38 @@ impl State {
         }
     }
 
+    /// Windows silently removes a mouse hook that answers too slowly, and says
+    /// nothing. If the cursor keeps moving and we hear none of it, hook again.
+    fn check_hook(&mut self, now: Instant) {
+        if self.hook.is_none() || now - self.hook_checked < Duration::from_millis(1000) {
+            return;
+        }
+        self.hook_checked = now;
+        let slow = HOOK_SLOW.swap(0, Ordering::Relaxed);
+        if slow > 0 {
+            note_hook(&format!("mouse hook took {slow} ms to answer"));
+        }
+        let seen = (win::cursor(), HOOK_CALLS.load(Ordering::Relaxed));
+        let deaf = seen.0 != self.hook_seen.0 && seen.1 == self.hook_seen.1;
+        self.hook_seen = seen;
+        self.hook_missed = if deaf { self.hook_missed + 1 } else { 0 };
+        if self.hook_missed < 2 {
+            return;
+        }
+        self.hook_missed = 0;
+        self.hook = None;
+        // a button release may have gone unheard along with everything else
+        if let Some(s) = HOOK.lock().unwrap().as_mut() {
+            s.drag = None;
+            s.move_posted = false;
+            s.swallow_up = false;
+        }
+        self.swiped = false;
+        self.hook = MouseHook::start();
+        HOOK_ACTIVE.store(self.hook.is_some(), Ordering::Relaxed);
+        note_hook("mouse hook stopped hearing the mouse; installed it again");
+    }
+
     // ---- window bookkeeping
 
     fn exe(&self, id: isize) -> String {
@@ -779,6 +887,7 @@ impl State {
     }
 
     fn window_event(&mut self, event: u32, id: isize) {
+        step(format!("window event {event:#x} from {}", self.exe(id)));
         if self.paused() && event != EVENT_SYSTEM_FOREGROUND {
             return;
         }
@@ -814,9 +923,22 @@ impl State {
                 let start = self.move_start.take().filter(|s| s.0 == id);
                 let h = win::hwnd(id);
                 let m = &self.cfg.movement;
-                if start.is_some() && self.cfg.tiling.auto {
-                    let (x, y) = win::cursor();
-                    self.drop_tiled(id, x, y);
+                if let (Some((_, before)), true) = (start, self.cfg.tiling.auto) {
+                    let now = win::visible_rect(h);
+                    // a border drag is a resize, not a drop onto another window,
+                    // even when it ends with the cursor over one
+                    let resized = (before.w, before.h) != (now.w, now.h)
+                        && !win::maximized(h)
+                        && win::monitor_at(before.x + before.w / 2, before.y + before.h / 2) == win::monitor_of(h);
+                    if resized {
+                        if self.scrolling() {
+                            self.keep_width(id);
+                        }
+                        self.auto_tile(true);
+                    } else {
+                        let (x, y) = win::cursor();
+                        self.drop_tiled(id, x, y);
+                    }
                     return;
                 }
                 if let Some((_, before)) = start {
@@ -868,10 +990,12 @@ impl State {
         }
         if now - self.guard_at > Duration::from_millis(if eco { 1500 } else { 500 }) {
             self.guard_at = now;
+            step("check for games");
             self.check_guard();
         }
         if now - self.bar_at >= Duration::from_millis(700) {
             self.bar_at = now;
+            step("taskbar");
             taskbar::apply(&self.cfg.taskbar, self.glass());
         }
         self.fade();
@@ -879,11 +1003,14 @@ impl State {
         if self.paused() {
             return;
         }
+        self.check_hook(now);
         self.animate();
+        self.follow_border_drag();
         self.step_glide();
         self.hot_corners();
         if self.cfg.tiling.auto && now - self.tile_at >= Duration::from_millis(if eco { 900 } else { 350 }) {
             self.tile_at = now;
+            step("tiling");
             self.auto_tile(false);
         }
         let every = match self.cfg.performance.as_str() {
@@ -895,6 +1022,7 @@ impl State {
             let secs = (now - self.looks_at).as_secs_f32().min(0.5);
             self.looks_at = now;
             self.hue = (self.hue + secs * 15.0 * self.cfg.rainbow_speed as f32) % 360.0;
+            step("window looks");
             self.apply_looks();
         }
     }
@@ -1059,7 +1187,17 @@ impl State {
                 Rect::new(if left { r.right() - w } else { r.x }, if top { r.bottom() - ht } else { r.y }, w, ht)
             }
         };
-        win::set_rect(h, next);
+        if matches!(d.kind, Kind::Resize { .. }) && self.scrolling() {
+            // where the window is about to be, without its invisible borders
+            let (o, i) = (win::window_rect(h), win::visible_rect(h));
+            let seen = Rect::new(next.x + i.x - o.x, next.y + i.y - o.y, next.w - (o.w - i.w), next.h - (o.h - i.h));
+            win::set_rect(h, next);
+            self.follow(d.window, seen);
+            // one step per screen frame, so slow apps don't fall behind a queue
+            let _ = unsafe { DwmFlush() };
+        } else {
+            win::set_rect(h, next);
+        }
         let now = Instant::now();
         if d.kind == Kind::Move {
             self.detect_shake(d.window, d.now.0, now);
@@ -1285,7 +1423,59 @@ impl State {
         let gap = self.cfg.movement.gap;
         let w = win::visible_rect(h).w;
         let pct = ((w + gap) * 100 + (area.w - gap) / 2) / (area.w - gap).max(1);
-        self.ribbon.widths.insert(id, pct.clamp(25, 100) as u8);
+        // two columns share the screen: the neighbour takes whatever is left
+        if let Some((other, _)) = self.pair(id) {
+            let (mine, theirs) = geometry::share(pct, area.w, gap);
+            self.ribbon.widths.insert(id, mine);
+            self.ribbon.widths.insert(other, theirs);
+        } else {
+            self.ribbon.widths.insert(id, pct.clamp(25, 100) as u8);
+        }
+    }
+
+    /// The only other column on this window's monitor, and whether it is to the right.
+    fn pair(&self, id: isize) -> Option<(isize, bool)> {
+        let home = self.ribbon.home.get(&id)?;
+        let row: Vec<isize> =
+            self.tile_order.iter().copied().filter(|i| self.ribbon.home.get(i) == Some(home)).collect();
+        match row[..] {
+            [a, b] if a == id => Some((b, true)),
+            [a, b] if b == id => Some((a, false)),
+            _ => None,
+        }
+    }
+
+    /// While one of two columns is being resized, the other fills the space left
+    /// over. `mine` is the visible rectangle of the one under the mouse.
+    fn follow(&mut self, id: isize, mine: Rect) {
+        let Some((other, right)) = self.pair(id) else { return };
+        let gap = self.cfg.movement.gap;
+        let area = win::work_area(win::monitor_of(win::hwnd(id))).0.shrink(gap);
+        let (x, w) = if right {
+            let x = (mine.right() + gap).min(area.right() - geometry::MIN_COLUMN);
+            (x, area.right() - x)
+        } else {
+            let end = (mine.x - gap).max(area.x + geometry::MIN_COLUMN);
+            (area.x, end - area.x)
+        };
+        let h = win::hwnd(other);
+        let to = win::outer_for_visible(h, Rect::new(x, area.y, w, area.h));
+        if to != win::window_rect(h) {
+            self.anims.remove(&other);
+            win::set_rect(h, to);
+        }
+    }
+
+    /// The same for a drag on the window's own border, which Windows runs itself.
+    fn follow_border_drag(&mut self) {
+        let Some((id, before)) = self.move_start else { return };
+        if !self.scrolling() || !down(VK_LBUTTON) || win::maximized(win::hwnd(id)) {
+            return;
+        }
+        let now = win::visible_rect(win::hwnd(id));
+        if (now.w, now.h) != (before.w, before.h) {
+            self.follow(id, now);
+        }
     }
 
     /// Lays out each monitor's row of columns around its focused window.
@@ -1473,6 +1663,9 @@ impl State {
     }
 
     fn action_on(&mut self, a: &str, id: isize) {
+        // the program's name and window kind only, never its title
+        let kind = a.split(':').next().unwrap_or(a);
+        step(format!("action {kind} on {} {}", self.exe(id), win::class_name(win::hwnd(id))));
         match a {
             "palette" => return (self.emit)(Event::ShowPalette),
             "restore_all" => return self.command(Command::RestoreAll),
@@ -1662,6 +1855,21 @@ impl State {
                 self.move_visible(id, Rect::new(x, y, w, h));
             }
         }
+    }
+}
+
+/// Keeps a small record of hook trouble in the settings folder.
+fn note_hook(what: &str) {
+    use std::io::Write;
+    let path = config::dir().join("hook.log");
+    let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 64 * 1024);
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if fresh {
+        let _ = std::fs::remove_file(&path);
+    }
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut f) = file {
+        let _ = writeln!(f, "{secs} {what}");
     }
 }
 

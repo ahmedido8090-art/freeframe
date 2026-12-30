@@ -20,3 +20,19 @@ jobs:
       - run: gh release create $env:GITHUB_REF_NAME (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) --title "Freeframe $env:GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+      # every release's notes come from CHANGELOG.md, older ones included
+      - name: Patch notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $text = (Get-Content CHANGELOG.md -Raw -Encoding utf8) -replace "`r", ""
+          foreach ($m in [regex]::Matches($text, '(?ms)^## (\d+\.\d+\.\d+)\n(.*?)(?=^## |\z)')) {
+            $tag = "v" + $m.Groups[1].Value
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -ne 0) { continue }
+            Set-Content notes.md $m.Groups[2].Value.Trim() -Encoding utf8
+            gh release edit $tag --notes-file notes.md
+            if ($LASTEXITCODE -ne 0) { throw "could not write the notes for $tag" }
+          }
+          exit 0

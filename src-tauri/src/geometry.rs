@@ -16,7 +16,7 @@ impl Rect {
     pub fn bottom(&self) -> i32 {
         self.y + self.h
     }
-    fn shrink(&self, g: i32) -> Rect {
+    pub fn shrink(&self, g: i32) -> Rect {
         Rect::new(self.x + g, self.y + g, (self.w - 2 * g).max(1), (self.h - 2 * g).max(1))
     }
 }
@@ -77,6 +77,15 @@ pub fn tile(kind: &str, n: usize, area: Rect, gap: i32) -> Vec<Rect> {
 
 /// Narrowest a scrolling column gets, in pixels, on any screen that has the room.
 pub const MIN_COLUMN: i32 = 480;
+
+/// Widths in percent for two columns sharing a screen `area_w` wide, after one
+/// was dragged to `wanted`. Neither goes below the narrowest column.
+pub fn share(wanted: i32, area_w: i32, gap: i32) -> (u8, u8) {
+    let room = (area_w - gap).max(1);
+    let least = (((MIN_COLUMN + gap) * 100 + room - 1) / room).clamp(25, 50);
+    let mine = wanted.clamp(least, 100 - least);
+    (mine as u8, (100 - mine) as u8)
+}
 
 /// A row of columns that may be wider than the screen. Widths are percentages.
 /// Returns where each column goes and the scroll position, moved only as far as
@@ -178,6 +187,18 @@ pub fn edge_zone(cx: i32, cy: i32, area: Rect, gap: i32) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_columns_always_fit_after_a_resize() {
+        let area = Rect::new(0, 0, 1920, 1040);
+        for wanted in [0, 25, 40, 50, 73, 100] {
+            let (a, b) = share(wanted, area.w, 8);
+            let (rects, offset) = ribbon(&[a, b], 0, area, 8, 0);
+            assert_eq!(offset, 0, "{wanted}");
+            assert!(rects[0].x >= area.x && rects[1].right() <= area.right(), "{wanted}");
+            assert!(rects[0].w >= MIN_COLUMN && rects[1].w >= MIN_COLUMN, "{wanted}");
+        }
+    }
     const A: Rect = Rect { x: 0, y: 0, w: 1920, h: 1040 };
 
     #[test]

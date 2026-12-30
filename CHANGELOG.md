@@ -1,0 +1,66 @@
+# Patch notes
+
+Each section below is published as the notes of the matching release.
+
+## 0.5.1
+
+### Fixed
+- Gestures could stop working after a few uses, following a moment of slow mouse movement.
+  The mouse hook no longer sends key presses while Windows is waiting for its answer, and
+  Freeframe now installs the hook again if Windows drops it.
+- With two scrolling columns side by side, resizing one pushed the other off the screen.
+  The other now takes the remaining space.
+- Dragging a window's own border onto its neighbour no longer swaps the two.
+
+### Improved
+- While you resize one of two columns, the other follows the mouse live.
+
+### Added
+- Crashes, hangs and mouse hook trouble are recorded in `%APPDATA%\Freeframe\hook.log`.
+  It holds program names and window types, not window titles, and stays on your PC.
+
+## 0.5.0
+
+- Redesigned interface with a new "Dark lavender" look, a grouped sidebar and Ctrl+K search.
+  "Warm paper" and "Liquid glass" are still there.
+- Start page with four gesture cards; themes moved to Looks.
+- Scrolling columns tiling: windows keep their width and the row scrolls.
+- Control panel and dashboard windows, each with its own shortcut.
+- Synced lyrics in the top bar (off by default; sends title and artist to lrclib.net).
+- Every hotkey has a reset button, plus "Reset all".
+- The wallpaper is no longer unloaded when a full-screen or maximized window covers it.
+
+## 0.4.0
+
+- Top bar.
+- Liquid glass style.
+- Picture-in-picture for any window.
+- Sounds for window actions.
+- Window switcher with live previews in place of Alt+Tab.
+- First-run walkthrough and shareable theme files.
+- Windows accent colour that follows the wallpaper.
+- Optional "Deeper glass" for the Start menu, quick settings, Settings and Calculator.
+
+## 0.3.2
+
+- Install updates from inside the app, checked against the published SHA-256.
+- Wallpaper Engine is started if needed and confirmed to be drawing; the wallpaper switch
+  stays on while it plays.
+- Gestures place windows without any animation (can be turned off).
+
+## 0.3.1
+
+- Swipes act as soon as they cross the set distance, without waiting for the button release.
+- The mouse hook has its own high-priority thread.
+
+## 0.3.0
+
+First release.
+
+- Window transparency, border and title colours, and corners.
+- Alt-drag, snapping, tiling, saved layouts, hotkeys and screen corners.
+- Wallpaper switcher with built-in animated scenes, your own files, Wallhaven, the Steam
+  Workshop and optional Wallpaper Engine support.
+- Taskbar transparency and hiding.
+- Music, weather and calendar widgets.
+- A different wallpaper per screen or by time of day.
