@@ -2,6 +2,12 @@
 
 Each section below is published as the notes of the matching release.
 
+## 0.5.5
+
+### Fixed
+- A window title bar, with minimize, maximize and close buttons, could be drawn over the top
+  bar, for example after restarting the PC.
+
 ## 0.5.4
 
 ### Added

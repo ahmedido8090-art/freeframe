@@ -167,7 +167,9 @@ pub fn sync(app: &AppHandle, cfg: &Arc<Mutex<Config>>, game: bool) {
     };
     for part in PARTS {
         if let Some(h) = app.get_webview_window(&label(part)).and_then(|w| w.hwnd().ok()) {
-            glass::apply(win::hwnd(h.0 as isize), on, dark, true);
+            let h = win::hwnd(h.0 as isize);
+            glass::apply(h, on, dark, true);
+            win::strip_title_bar(h);
         }
     }
 }

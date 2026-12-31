@@ -53,7 +53,9 @@ pub fn sync(app: &AppHandle, cfg: &Arc<Mutex<Config>>, game: bool) {
             }
             (true, Some(window)) => {
                 if let Ok(h) = window.hwnd() {
-                    glass::apply(crate::win::hwnd(h.0 as isize), glassy, dark, true);
+                    let h = crate::win::hwnd(h.0 as isize);
+                    glass::apply(h, glassy, dark, true);
+                    crate::win::strip_title_bar(h);
                 }
                 let (Ok(at), Ok(scale)) = (window.outer_position(), window.scale_factor()) else { continue };
                 let at = at.to_logical::<i32>(scale);

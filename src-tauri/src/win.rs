@@ -82,6 +82,20 @@ pub fn set_ex_style(h: HWND, v: u32) {
     unsafe { SetWindowLongPtrW(h, GWL_EXSTYLE, v as isize) };
 }
 
+/// Takes the title bar off a frameless window of ours. The toolkit leaves the
+/// style on, and once the window is no longer "layered" Windows can paint an
+/// icon and minimize, maximize and close buttons over what it shows.
+pub fn strip_title_bar(h: HWND) {
+    let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
+    let bare = style & !(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
+    if style != bare {
+        unsafe {
+            SetWindowLongPtrW(h, GWL_STYLE, bare as isize);
+            let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+}
+
 fn cloaked(h: HWND) -> bool {
     let mut v = 0u32;
     unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as *mut _, 4) }.is_ok() && v != 0
