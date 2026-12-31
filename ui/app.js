@@ -510,6 +510,8 @@ const PAGES = {
       t.kind !== "scroll" ? null : card("Scrolling columns",
         select(t, "column_width", "New column width", { 33: "One third", 50: "Half", 67: "Two thirds", 100: "Full width" },
           "Columns never get narrower as you open more windows; the row scrolls instead. Resize one to set its own width"),
+        toggle(t, "peek", "Show the neighbours' edges", "A thin strip of the column on each side stays in view. Click it to go there"),
+        row("Move along the row", "With the mouse, over any window", el("kbd", { textContent: `${cfg.movement.modifier} + shift + wheel` })),
         ...[["focus_left", "Focus the column to the left"], ["focus_right", "Focus the column to the right"], ["swap_left", "Move column left"],
           ["swap_right", "Move column right"], ["column_width", "Change column width"]].map(([action, label]) =>
           row(label, null, el("kbd", { textContent: keysOf(action) || "no shortcut" })))),

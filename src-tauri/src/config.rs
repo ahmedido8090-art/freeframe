@@ -201,11 +201,13 @@ pub struct Tiling {
     pub kind: String,
     /// width of a new scrolling column, percent of the screen
     pub column_width: u8,
+    /// leave the edges of the neighbouring columns in view
+    pub peek: bool,
 }
 
 impl Default for Tiling {
     fn default() -> Self {
-        Tiling { auto: false, kind: "dwindle".into(), column_width: 50 }
+        Tiling { auto: false, kind: "dwindle".into(), column_width: 50, peek: true }
     }
 }
 

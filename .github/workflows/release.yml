@@ -10,6 +10,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # docs/versioning.md: the tag matches the app, and 1.0 is a decision, not an accident
+      - name: Check the version
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "tag $env:GITHUB_REF_NAME does not match version $version" }
+          if ($version -notmatch '^0\.\d+\.\d+$') { throw "$version is not a 0.x version; see docs/versioning.md" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:

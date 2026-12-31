@@ -2,6 +2,20 @@
 
 Each section below is published as the notes of the matching release.
 
+## 0.5.4
+
+### Added
+- Scrolling columns: the edges of the columns to the left and right stay in view, and clicking
+  one brings it in. Can be switched off on the Tiling page.
+- Scrolling columns: hold Alt (your move key) and Shift and scroll to move along the row.
+
+### Fixed
+- Picking a program on the taskbar did not bring it into view if it had a dialog open.
+- Clicking the taskbar or the desktop no longer re-arranges the windows.
+- Closing a column next to the one you are using no longer shifts yours more than it has to.
+- Minimizing or maximizing a window no longer loses its place in the row, and closing the
+  focused one goes to its neighbour instead of the start.
+
 ## 0.5.3
 
 ### Fixed

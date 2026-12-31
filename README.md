@@ -29,6 +29,9 @@ A tiling arrangement where windows keep a readable width in a row that scrolls s
 in the spirit of niri. `Ctrl+Alt+Shift+S` turns it on. Columns out of view are parked off
 screen and come back when you pause, quit or switch it off, and after a crash.
 
+The edges of the neighbouring columns stay in view: click one to go there, or hold the move
+modifier and Shift and turn the wheel.
+
 ## Control panel and dashboard
 
 `Ctrl+Alt+Shift+Q` opens volume, music, a timer, shortcuts and power buttons.

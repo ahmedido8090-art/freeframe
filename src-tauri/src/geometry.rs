@@ -87,10 +87,28 @@ pub fn share(wanted: i32, area_w: i32, gap: i32) -> (u8, u8) {
     (mine as u8, (100 - mine) as u8)
 }
 
+/// How much of the column off each side of the screen stays in view.
+pub const PEEK: i32 = 24;
+
+/// The part of the screen whole columns live in. With `peek`, a strip is left on
+/// both sides so the neighbouring columns show and can be clicked.
+pub fn column_area(area: Rect, peek: bool) -> Rect {
+    let side = if peek { PEEK } else { 0 };
+    Rect::new(area.x + side, area.y, area.w - 2 * side, area.h)
+}
+
+/// Which column takes over when the focused one goes: the nearest one that was
+/// to its left, otherwise the nearest to its right.
+pub fn successor(before: &[isize], gone: isize, now: &[isize]) -> Option<isize> {
+    let at = before.iter().position(|&i| i == gone)?;
+    before[..at].iter().rev().chain(&before[at + 1..]).copied().find(|i| now.contains(i))
+}
+
 /// A row of columns that may be wider than the screen. Widths are percentages.
 /// Returns where each column goes and the scroll position, moved only as far as
-/// needed to show the focused column whole.
-pub fn ribbon(widths: &[u8], focus: usize, area: Rect, gap: i32, offset: i32) -> (Vec<Rect>, i32) {
+/// needed to show the focused column whole. `keep` is where the focused column is
+/// on screen now; it stays there when columns beside it come and go.
+pub fn ribbon(widths: &[u8], focus: usize, area: Rect, gap: i32, offset: i32, keep: Option<i32>) -> (Vec<Rect>, i32) {
     if widths.is_empty() {
         return (vec![], 0);
     }
@@ -107,6 +125,7 @@ pub fn ribbon(widths: &[u8], focus: usize, area: Rect, gap: i32, offset: i32) ->
         .collect();
     let total = at - gap;
     let (start, w) = spans[focus.min(spans.len() - 1)];
+    let offset = keep.map_or(offset, |x| start - (x - a.x));
     let offset = offset.min(start).max(start + w - a.w).min(total - a.w).max(0);
     (spans.into_iter().map(|(s, w)| Rect::new(a.x + s - offset, a.y, w, a.h)).collect(), offset)
 }
@@ -193,7 +212,7 @@ mod tests {
         let area = Rect::new(0, 0, 1920, 1040);
         for wanted in [0, 25, 40, 50, 73, 100] {
             let (a, b) = share(wanted, area.w, 8);
-            let (rects, offset) = ribbon(&[a, b], 0, area, 8, 0);
+            let (rects, offset) = ribbon(&[a, b], 0, area, 8, 0, None);
             assert_eq!(offset, 0, "{wanted}");
             assert!(rects[0].x >= area.x && rects[1].right() <= area.right(), "{wanted}");
             assert!(rects[0].w >= MIN_COLUMN && rects[1].w >= MIN_COLUMN, "{wanted}");
@@ -219,17 +238,40 @@ mod tests {
 
     #[test]
     fn columns_keep_their_width_and_scroll_to_the_focus() {
-        let (two, o) = ribbon(&[50, 50], 1, A, 8, 0);
+        let (two, o) = ribbon(&[50, 50], 1, A, 8, 0, None);
         assert_eq!(o, 0, "two halves fit");
         assert_eq!(two[1].right(), 1912);
-        let (four, o) = ribbon(&[50; 4], 3, A, 8, 0);
+        let (four, o) = ribbon(&[50; 4], 3, A, 8, 0, None);
         assert!(four.iter().all(|r| r.w == two[0].w), "more windows never make columns narrower");
         assert_eq!(four[3].right(), 1912);
         assert!(four[0].right() < 0);
-        let (back, _) = ribbon(&[50; 4], 2, A, 8, o);
+        let (back, _) = ribbon(&[50; 4], 2, A, 8, o, None);
         assert_eq!(back[3].right(), 1912, "no scrolling while the focus is already visible");
-        let (narrow, _) = ribbon(&[33], 0, Rect::new(0, 0, 1000, 700), 8, 0);
+        let (narrow, _) = ribbon(&[33], 0, Rect::new(0, 0, 1000, 700), 8, 0, None);
         assert_eq!(narrow[0].w, MIN_COLUMN);
+    }
+
+    #[test]
+    fn the_focused_column_stays_put_when_one_beside_it_closes() {
+        let (four, o) = ribbon(&[50; 4], 2, A, 8, 0, None);
+        let (three, _) = ribbon(&[50; 3], 1, A, 8, o, Some(four[2].x));
+        assert_eq!(three[1].x, four[2].x);
+    }
+
+    #[test]
+    fn neighbours_peek_in_from_both_sides() {
+        let view = column_area(A, true);
+        let (row, _) = ribbon(&[50; 4], 2, view, 8, 0, None);
+        assert_eq!(row[0].right(), PEEK, "left neighbour");
+        let (row, _) = ribbon(&[50; 4], 1, view, 8, 0, None);
+        assert_eq!(row[2].x, A.right() - PEEK, "right neighbour");
+    }
+
+    #[test]
+    fn focus_passes_to_the_left_then_the_right() {
+        assert_eq!(successor(&[1, 2, 3], 2, &[1, 3]), Some(1));
+        assert_eq!(successor(&[1, 2, 3], 1, &[2, 3]), Some(2));
+        assert_eq!(successor(&[1], 1, &[]), None);
     }
 
     #[test]

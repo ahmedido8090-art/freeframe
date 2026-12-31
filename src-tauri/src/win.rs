@@ -193,6 +193,23 @@ pub fn set_rect(h: HWND, r: Rect) {
     }
 }
 
+/// The window a dialog or popup belongs to; an ordinary window is its own.
+pub fn root_owner(h: HWND) -> HWND {
+    let root = unsafe { GetAncestor(h, GA_ROOTOWNER) };
+    if root.0.is_null() {
+        h
+    } else {
+        root
+    }
+}
+
+/// Brings a window above the others without giving it the keyboard.
+pub fn raise(h: HWND) {
+    unsafe {
+        let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+
 pub fn exists(h: HWND) -> bool {
     unsafe { IsWindow(Some(h)).as_bool() }
 }

@@ -21,6 +21,9 @@ pub struct Ribbon {
     pub offsets: HashMap<isize, i32>,
     /// the column last focused on each monitor
     pub focus: HashMap<isize, isize>,
+    /// each monitor's row as last laid out, and where its focused column was
+    pub rows: HashMap<isize, Vec<isize>>,
+    pub spot: HashMap<isize, (isize, i32)>,
     parked: HashSet<isize>,
 }
 

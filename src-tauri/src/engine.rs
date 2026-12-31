@@ -1,6 +1,7 @@
 //! The background thread that owns hotkeys, the mouse hook and all window changes.
 
 use crate::config::{self, Config, Layout, SavedWindow};
+use windows::Win32::Graphics::Gdi::HMONITOR;
 use crate::geometry::{self, Rect};
 use crate::looks::{colorref, Looks};
 use crate::ribbon::{self, Ribbon};
@@ -170,6 +171,8 @@ struct HookState {
     drag_on: bool,
     resize_on: bool,
     wheel_on: bool,
+    /// modifier + Shift + wheel moves along the scrolling columns
+    scroll_on: bool,
     double_on: bool,
     /// which of buttons 3, 4, 5 do anything
     buttons: [bool; 3],
@@ -329,7 +332,7 @@ fn handle_mouse(msg: u32, d: &MSLLHOOKSTRUCT) -> bool {
         WM_LBUTTONDOWN => s.drag_on || s.double_on,
         WM_RBUTTONDOWN => s.resize_on,
         WM_MBUTTONDOWN | WM_XBUTTONDOWN => button.is_some_and(|b| s.buttons[b as usize - 3]),
-        WM_MOUSEWHEEL => s.wheel_on,
+        WM_MOUSEWHEEL => s.wheel_on || (s.scroll_on && down(VK_SHIFT)),
         _ => false,
     };
     if !wanted || !modifier_down(&s.modifier) {
@@ -738,6 +741,7 @@ impl State {
                     drag_on: m.drag,
                     resize_on: m.resize,
                     wheel_on: !g.wheel.is_empty(),
+                    scroll_on: self.cfg.tiling.auto && self.cfg.tiling.kind == "scroll",
                     double_on: !g.double_click.is_empty(),
                     buttons: std::array::from_fn(|i| swipe_on[i] || !clicks[i].is_empty()),
                     ignored: self.ignored(),
@@ -1298,6 +1302,14 @@ impl State {
 
     fn wheel(&mut self, id: isize, delta: isize) {
         let up = delta > 0;
+        if self.scrolling() && down(VK_SHIFT) {
+            let (x, y) = win::cursor();
+            let key = win::monitor_at(x, y).0 as isize;
+            if let Some(&at) = self.ribbon.focus.get(&key) {
+                self.column_action(if up { "focus_left" } else { "focus_right" }, at);
+            }
+            return;
+        }
         match self.cfg.gestures.wheel.as_str() {
             "opacity" => self.change_opacity(id, up),
             "volume" => keys::tap(&[if up { VK_VOLUME_UP } else { VK_VOLUME_DOWN }]),
@@ -1401,11 +1413,15 @@ impl State {
 
     fn can_tile(&self, id: isize) -> bool {
         let h = win::hwnd(id);
+        !win::minimized(h) && !win::maximized(h) && !win::is_fullscreen(h) && self.belongs(id)
+    }
+
+    /// A window that has a place in the arrangement, whatever its state now. A
+    /// minimized or maximized one keeps its column until it is closed.
+    fn belongs(&self, id: isize) -> bool {
+        let h = win::hwnd(id);
         let exe = self.exe(id);
-        !win::minimized(h)
-            && !win::maximized(h)
-            && !win::is_fullscreen(h)
-            && win::style(h) & WS_THICKFRAME.0 != 0
+        win::style(h) & WS_THICKFRAME.0 != 0
             && win::ex_style(h) & WS_EX_TOPMOST.0 == 0
             && unsafe { GetWindow(h, GW_OWNER) }.map_or(true, |o| o.0.is_null())
             && !self.cfg.rules.iter().any(|r| r.float && r.exe.eq_ignore_ascii_case(&exe))
@@ -1415,10 +1431,27 @@ impl State {
         self.cfg.tiling.auto && self.cfg.tiling.kind == "scroll"
     }
 
+    /// The part of a monitor that whole columns are laid out in.
+    fn view(&self, m: HMONITOR) -> Rect {
+        geometry::column_area(win::work_area(m).0, self.cfg.tiling.peek)
+    }
+
+    /// The columns on a monitor that can be seen or scrolled to, left to right.
+    fn row(&self, home: isize) -> Vec<isize> {
+        self.tile_order
+            .iter()
+            .copied()
+            .filter(|i| self.ribbon.home.get(i) == Some(&home) && !win::minimized(win::hwnd(*i)))
+            .collect()
+    }
+
     /// The user resized a column: remember how wide they made it.
     fn keep_width(&mut self, id: isize) {
         let h = win::hwnd(id);
-        let (area, _) = win::work_area(win::monitor_of(h));
+        if win::maximized(h) {
+            return;
+        }
+        let area = self.view(win::monitor_of(h));
         let gap = self.cfg.movement.gap;
         let w = win::visible_rect(h).w;
         let pct = ((w + gap) * 100 + (area.w - gap) / 2) / (area.w - gap).max(1);
@@ -1435,9 +1468,7 @@ impl State {
     /// The only other column on this window's monitor, and whether it is to the right.
     fn pair(&self, id: isize) -> Option<(isize, bool)> {
         let home = self.ribbon.home.get(&id)?;
-        let row: Vec<isize> =
-            self.tile_order.iter().copied().filter(|i| self.ribbon.home.get(i) == Some(home)).collect();
-        match row[..] {
+        match self.row(*home)[..] {
             [a, b] if a == id => Some((b, true)),
             [a, b] if b == id => Some((a, false)),
             _ => None,
@@ -1449,7 +1480,7 @@ impl State {
     fn follow(&mut self, id: isize, mine: Rect) {
         let Some((other, right)) = self.pair(id) else { return };
         let gap = self.cfg.movement.gap;
-        let area = win::work_area(win::monitor_of(win::hwnd(id))).0.shrink(gap);
+        let area = self.view(win::monitor_of(win::hwnd(id))).shrink(gap);
         let (x, w) = if right {
             let x = (mine.right() + gap).min(area.right() - geometry::MIN_COLUMN);
             (x, area.right() - x)
@@ -1479,8 +1510,10 @@ impl State {
 
     /// Lays out each monitor's row of columns around its focused window.
     fn arrange_ribbon(&mut self, force: bool, focus: Option<isize>) {
-        let now: Vec<isize> = self.targets().into_iter().filter(|&i| self.can_tile(i)).collect();
-        let fg = focus.unwrap_or_else(|| win::id(win::foreground()));
+        let now: Vec<isize> = self.targets().into_iter().filter(|&i| self.belongs(i)).collect();
+        // a dialog or popup stands for the window it belongs to
+        let front = win::foreground();
+        let fg = focus.unwrap_or_else(|| win::id(win::root_owner(front)));
         self.tile_order.retain(|i| now.contains(i));
         for &i in now.iter().rev() {
             if !self.tile_order.contains(&i) {
@@ -1492,57 +1525,103 @@ impl State {
         let monitors = win::monitors();
         for &id in &self.tile_order {
             let known = self.ribbon.home.get(&id).is_some_and(|h| monitors.iter().any(|m| m.0 as isize == *h));
-            if !known || !self.ribbon.is_parked(id) {
+            if !known || !(self.ribbon.is_parked(id) || win::minimized(win::hwnd(id))) {
                 self.ribbon.home.insert(id, win::monitor_of(win::hwnd(id)).0 as isize);
             }
         }
-        let mut sig: Vec<(isize, isize)> = self.tile_order.iter().map(|&i| (i, self.ribbon.home[&i])).collect();
-        sig.sort_unstable();
-        if now.contains(&fg) {
-            sig.push((fg, -1));
-        }
-        if !force && sig == self.tiled {
-            return;
-        }
         let gap = self.cfg.movement.gap;
+        // Which column each monitor is on. Clicking the taskbar or the desktop
+        // leaves it alone, so nothing moves.
         for &m in &monitors {
             let key = m.0 as isize;
-            let list: Vec<isize> = self.tile_order.iter().copied().filter(|i| self.ribbon.home[i] == key).collect();
-            if list.is_empty() {
-                continue;
-            }
+            let list = self.row(key);
             if list.contains(&fg) {
                 self.ribbon.focus.insert(key, fg);
-            }
-            let at = self.ribbon.focus.get(&key).and_then(|f| list.iter().position(|i| i == f)).unwrap_or(0);
-            let default = self.cfg.tiling.column_width.clamp(25, 100);
-            let widths: Vec<u8> = list.iter().map(|i| self.ribbon.widths.get(i).copied().unwrap_or(default)).collect();
-            let (area, full) = win::work_area(m);
-            let (rects, offset) = geometry::ribbon(&widths, at, area, gap, self.ribbon.offsets.get(&key).copied().unwrap_or(0));
-            self.ribbon.offsets.insert(key, offset);
-            for (&id, r) in list.iter().zip(rects) {
-                let seen = r.x < full.right() && r.right() > full.x;
-                // never let a column spill onto the next monitor
-                let spills = monitors.iter().filter(|&&o| o != m).any(|&o| {
-                    let other = win::work_area(o).1;
-                    r.x < other.right() && r.right() > other.x && r.y < other.bottom() && r.bottom() > other.y
-                });
-                if !seen || spills {
-                    self.anims.remove(&id);
-                    self.hold_still(id);
-                    self.ribbon.park(id, win::outer_for_visible(win::hwnd(id), r));
-                } else if self.ribbon.is_parked(id) {
-                    // jump in: gliding from the parking spot would cross every screen
-                    self.anims.remove(&id);
-                    self.hold_still(id);
-                    win::set_rect(win::hwnd(id), win::outer_for_visible(win::hwnd(id), r));
-                    self.ribbon.shown(id);
-                } else {
-                    self.move_visible(id, r);
+            } else if let Some(&old) = self.ribbon.focus.get(&key) {
+                let before = self.ribbon.rows.get(&key).map(Vec::as_slice).unwrap_or(&[]);
+                if let (false, Some(next)) = (list.contains(&old), geometry::successor(before, old, &list)) {
+                    self.ribbon.focus.insert(key, next);
                 }
             }
         }
-        self.tiled = sig;
+        let mut sig: Vec<(isize, isize)> = self
+            .tile_order
+            .iter()
+            .filter(|&&i| !win::minimized(win::hwnd(i)))
+            .map(|&i| (i, self.ribbon.home[&i]))
+            .collect();
+        sig.sort_unstable();
+        let mut focused: Vec<(isize, isize)> = self.ribbon.focus.iter().map(|(&m, &f)| (f, !m)).collect();
+        focused.sort_unstable();
+        sig.extend(focused);
+        let changed = force || sig != self.tiled;
+        if changed {
+            for &m in &monitors {
+                self.arrange_row(m, &monitors, gap, !force);
+            }
+            self.tiled = sig;
+        }
+        // a dialog opened by a column that was out of view starts out there too
+        if win::id(front) != fg && win::is_app_window(front) && win::window_rect(front).x < -10000 {
+            let area = win::work_area(win::monitor_of(win::hwnd(fg))).0;
+            let r = win::window_rect(front);
+            win::set_rect(front, Rect::new(area.x + (area.w - r.w) / 2, area.y + (area.h - r.h) / 2, r.w, r.h));
+        }
+    }
+
+    fn arrange_row(&mut self, m: HMONITOR, monitors: &[HMONITOR], gap: i32, hold: bool) {
+        let key = m.0 as isize;
+        let list = self.row(key);
+        self.ribbon.rows.insert(key, list.clone());
+        if list.is_empty() {
+            return;
+        }
+        let at = self.ribbon.focus.get(&key).and_then(|f| list.iter().position(|i| i == f)).unwrap_or(0);
+        let default = self.cfg.tiling.column_width.clamp(25, 100);
+        let widths: Vec<u8> = list.iter().map(|i| self.ribbon.widths.get(i).copied().unwrap_or(default)).collect();
+        let full = win::work_area(m).1;
+        let keep = self.ribbon.spot.get(&key).filter(|s| hold && s.0 == list[at]).map(|s| s.1);
+        let offset = self.ribbon.offsets.get(&key).copied().unwrap_or(0);
+        let (rects, offset) = geometry::ribbon(&widths, at, self.view(m), gap, offset, keep);
+        self.ribbon.offsets.insert(key, offset);
+        self.ribbon.spot.insert(key, (list[at], rects[at].x));
+        let mut covering = false;
+        let mut placed = vec![];
+        for (&id, r) in list.iter().zip(rects) {
+            // a maximized window keeps its column but is left as it is
+            if win::maximized(win::hwnd(id)) || win::is_fullscreen(win::hwnd(id)) {
+                covering |= id != list[at];
+                continue;
+            }
+            let seen = r.x < full.right() && r.right() > full.x;
+            // never let a column spill onto the next monitor
+            let spills = monitors.iter().filter(|&&o| o != m).any(|&o| {
+                let other = win::work_area(o).1;
+                r.x < other.right() && r.right() > other.x && r.y < other.bottom() && r.bottom() > other.y
+            });
+            if !seen || spills {
+                self.anims.remove(&id);
+                self.hold_still(id);
+                self.ribbon.park(id, win::outer_for_visible(win::hwnd(id), r));
+                continue;
+            }
+            placed.push(id);
+            if self.ribbon.is_parked(id) {
+                // jump in: gliding from the parking spot would cross every screen
+                self.anims.remove(&id);
+                self.hold_still(id);
+                win::set_rect(win::hwnd(id), win::outer_for_visible(win::hwnd(id), r));
+                self.ribbon.shown(id);
+            } else {
+                self.move_visible(id, r);
+            }
+        }
+        // the columns in view must not hide behind a maximized one
+        if covering {
+            for id in placed {
+                win::raise(win::hwnd(id));
+            }
+        }
     }
 
     /// Focus, reorder or resize columns. False if `a` is not one of those.
@@ -1554,8 +1633,7 @@ impl State {
             _ => return false,
         };
         let Some(&home) = self.ribbon.home.get(&id) else { return false };
-        let row: Vec<isize> =
-            self.tile_order.iter().copied().filter(|i| self.ribbon.home.get(i) == Some(&home)).collect();
+        let row = self.row(home);
         let Some(at) = row.iter().position(|&i| i == id) else { return false };
         if a == "column_width" {
             let now = self.ribbon.widths.get(&id).copied().unwrap_or(self.cfg.tiling.column_width);
