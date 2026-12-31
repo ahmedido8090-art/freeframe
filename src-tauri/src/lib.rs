@@ -1,4 +1,5 @@
 pub mod accent;
+pub mod autostart;
 pub mod bar;
 pub mod cards;
 pub mod config;
@@ -32,8 +33,6 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
-use windows::core::{w, PCWSTR};
-use windows::Win32::System::Registry::*;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 pub(crate) struct App {
@@ -442,8 +441,6 @@ async fn import_settings(handle: AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-
 #[tauri::command]
 fn get_config(app: State<App>) -> Config {
     app.cfg.lock().unwrap().clone()
@@ -526,21 +523,12 @@ fn open_apps() -> Vec<OpenApp> {
 
 #[tauri::command]
 fn get_autostart() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, w!("Freeframe"), RRF_RT_REG_SZ, None, None, None) }.is_ok()
+    autostart::enabled()
 }
 
 #[tauri::command]
 fn set_autostart(on: bool) -> Result<(), String> {
-    let result = if on {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let value: Vec<u16> = format!("\"{}\" --hidden", exe.display()).encode_utf16().chain([0]).collect();
-        unsafe {
-            RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, w!("Freeframe"), REG_SZ.0, Some(value.as_ptr() as *const _), (value.len() * 2) as u32)
-        }
-    } else {
-        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, w!("Freeframe")) }
-    };
-    result.ok().map_err(|e| e.to_string())
+    autostart::set(on)
 }
 
 static PALETTE_PENDING: AtomicBool = AtomicBool::new(false);
@@ -666,12 +654,18 @@ pub fn run() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|h, _, _| show(h)))
+        .plugin(tauri_plugin_single_instance::init(|h, args, _| {
+            // Windows can run the startup entry after the user has already opened us
+            if !args.iter().any(|a| a == "--hidden") {
+                show(h)
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // after moving from a build folder or an update, start this copy with Windows
-            if installed() && get_autostart() {
-                let _ = set_autostart(true);
+            if installed() {
+                // off the main thread: it waits on another program
+                std::thread::spawn(autostart::refresh);
             }
             let cfg = Arc::new(Mutex::new(config::load()));
             let handle = app.handle().clone();

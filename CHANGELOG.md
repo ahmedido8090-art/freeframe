@@ -2,6 +2,14 @@
 
 Each section below is published as the notes of the matching release.
 
+## 0.5.3
+
+### Fixed
+- "Start with Windows" now starts Freeframe as soon as you sign in. Before, it waited behind
+  your other startup programs, sometimes for minutes. It now uses a scheduled task, so it no
+  longer appears under Startup apps in Task Manager.
+- A late startup launch no longer opens the window of a Freeframe that is already running.
+
 ## 0.5.2
 
 ### Added
